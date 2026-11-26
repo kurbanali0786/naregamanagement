@@ -760,7 +760,7 @@ function ledgerProfileHtml(labourId){
   const l = DATA.labours.find(x => x.id === labourId);
   const b = { labour: l, ...getLabourProfileRows(labourId, "", "", "All") };
   if(!b.rows.length) return `<div class="empty">Is Labour ki koi Demand history nahi.</div>`;
-  return `<div style="max-height:260px;overflow:auto;margin-bottom:8px">${labourProfileBlockHtml(b)}</div>`;
+  return `<div style="max-height:260px;overflow:auto;margin-bottom:4px">${labourProfileBlockHtml(b)}</div>` + ledgerTotalsHtml(getLabourLedger(labourId));
 }
 // Ek Labour ki poori PDF (Profile history + Khata len-den)
 function downloadLabourKhataPDF(labourId, mode){
@@ -774,6 +774,93 @@ function downloadLabourKhataPDF(labourId, mode){
 }
 let ledgerEntryMode = null; // "mile" | "adv" | null (form band)
 let ledgerEditKey = null;   // "L:<id>" (Khata entry) | "A:<paymentId>" (purana AC Diya)
+
+/* ================================================================
+   🧮 v55: CALCULATOR — Khata ke Diya/Mila me hisaab (2400-1400) + live jawab + apna keypad
+================================================================ */
+// Safe hisaab: sirf 0-9 + - × ÷ ( ) . — koi eval nahi. Galat/adhura hisaab = null
+function calcEval(str){
+  const t = String(str || "").replace(/×|x|X/g, "*").replace(/÷/g, "/").replace(/−|–/g, "-").replace(/\s+/g, "");
+  if(!t || !/^[0-9+\-*/().]+$/.test(t)) return null;
+  let i = 0, bad = false;
+  const num = () => {
+    const m = /^\d*\.?\d+|^\d+\.?/.exec(t.slice(i));
+    if(!m){ bad = true; return 0; }
+    i += m[0].length; return parseFloat(m[0]);
+  };
+  const factor = () => {
+    if(t[i] === "-"){ i++; return -factor(); }
+    if(t[i] === "+"){ i++; return factor(); }
+    if(t[i] === "("){ i++; const v = expr(); if(t[i] !== ")") bad = true; else i++; return v; }
+    return num();
+  };
+  const term = () => {
+    let v = factor();
+    while(!bad && (t[i] === "*" || t[i] === "/")){
+      const op = t[i++]; const r = factor();
+      if(op === "*") v *= r; else { if(r === 0){ bad = true; return 0; } v /= r; }
+    }
+    return v;
+  };
+  const expr = () => {
+    let v = term();
+    while(!bad && (t[i] === "+" || t[i] === "-")){ const op = t[i++]; const r = term(); v = op === "+" ? v + r : v - r; }
+    return v;
+  };
+  const v = expr();
+  if(bad || i !== t.length || !isFinite(v)) return null;
+  return Math.round(v * 100) / 100;
+}
+const CALC_KEYS = ["7","8","9","÷","4","5","6","×","1","2","3","−","0",".","(",")","+","C","⌫","="];
+function calcKeypadHtml(inputId, ansId){
+  return `<div class="kp">${CALC_KEYS.map(k => `<button type="button" class="${"÷×−+".includes(k) ? "op" : (k === "C" || k === "⌫" ? "cl" : "")}" onclick="calcKey('${k}','${inputId}','${ansId}')">${k}</button>`).join("")}</div>`;
+}
+function calcLive(inputId, ansId){
+  const e = $(inputId), a = $(ansId); if(!e) return null;
+  e.value = e.value.replace(/[^0-9+\-*/().×÷−xX]/g, "");   // sirf hisaab ke nishan
+  const v = calcEval(e.value);
+  if(a){
+    if(v === null){ a.className = "live bad"; a.textContent = e.value ? "…" : "Hisaab likhein, jawab yahin dikhega"; }
+    else { a.className = "live"; a.textContent = "= ₹" + v; }
+  }
+  return v;
+}
+function calcKey(k, inputId, ansId){
+  const e = $(inputId); if(!e) return;
+  if(k === "C") e.value = "";
+  else if(k === "⌫") e.value = e.value.slice(0, -1);
+  else if(k === "="){ const v = calcEval(e.value); if(v !== null) e.value = String(v); }
+  else e.value += k;
+  calcLive(inputId, ansId);
+}
+let ledgerPrefill = "";
+function openLedgerCalc(){
+  let ov = $("lgCalcOverlay");
+  if(!ov){
+    ov = document.createElement("div");
+    ov.id = "lgCalcOverlay"; ov.className = "modal-overlay-lg hidden"; ov.style.zIndex = "8200";
+    ov.onclick = e => { if(e.target === ov) closeLedgerCalc(); };
+    ov.innerHTML = `<div class="modal-lg" style="max-width:380px">
+      <button class="close-x" onclick="closeLedgerCalc()">✖️</button>
+      <h3 style="margin:0 0 8px">🧮 Calculator</h3>
+      <input class="exprIn" id="lgCalcIn" inputmode="none" autocomplete="off" placeholder="2400-1400" oninput="calcLive('lgCalcIn','lgCalcAns')">
+      <div class="live" id="lgCalcAns" style="text-align:right"></div>
+      ${calcKeypadHtml("lgCalcIn", "lgCalcAns")}
+      <div class="row"><button class="lg-btn diye" style="flex:1" onclick="ledgerCalcFill('adv')">DIYA ₹ me daalo</button><button class="lg-btn mile" style="flex:1" onclick="ledgerCalcFill('mile')">MILA ₹ me daalo</button></div>
+    </div>`;
+    document.body.appendChild(ov);
+  }
+  $("lgCalcIn").value = ""; calcLive("lgCalcIn", "lgCalcAns");
+  ov.classList.remove("hidden");
+}
+function closeLedgerCalc(){ const ov = $("lgCalcOverlay"); if(ov) ov.classList.add("hidden"); }
+function ledgerCalcFill(type){
+  const v = calcLive("lgCalcIn", "lgCalcAns");
+  if(v === null || v <= 0){ toast("Pehle sahi hisaab likhein (jawab 0 se zyada)", "error"); return; }
+  closeLedgerCalc();
+  ledgerPrefill = String(v);
+  openLedgerEntryForm(type);
+}
 
 function openLedgerModal(labourId){
   currentLedgerLabourId = labourId;
@@ -794,20 +881,23 @@ function openLedgerEntryForm(type){
   ledgerEntryMode = type;
   ledgerEditKey = null;
   renderLedgerModal();
-  setTimeout(() => { const el = $("ledgerEntryAmount"); if(el) el.focus(); }, 60);
+  setTimeout(() => { calcLive("ledgerEntryAmount", "ledgerEntryAns"); }, 30);
 }
 function cancelLedgerEntryForm(){
+  ledgerPrefill = "";
   ledgerEntryMode = null;
   renderLedgerModal();
 }
 function saveLedgerEntry(){
   if(!currentLedgerLabourId || !ledgerEntryMode) return;
-  const amt = Number($("ledgerEntryAmount").value) || 0;
+  const rawAmt = $("ledgerEntryAmount").value.trim();
+  const amt = rawAmt === "" ? 0 : calcEval(rawAmt);
+  if(amt === null){ toast("Hisaab sahi nahi likha — jaise 2400-1400", "error"); return; }
   const date = $("ledgerEntryDate").value || todayISO();
   const note = $("ledgerEntryNote").value;
   if(amt <= 0){ toast("Sahi Amount daalein", "error"); return; }
   if(!addManualLedgerEntry(currentLedgerLabourId, ledgerEntryMode === "mile" ? "mile" : "adv", amt, note, date)) return;
-  ledgerEntryMode = null;
+  ledgerEntryMode = null; ledgerPrefill = "";
   renderLedgerModal();
   renderDashboardKhata();
   toast("Entry save ho gayi ✅");
@@ -839,7 +929,9 @@ function findLedgerEditTarget(){
 function saveLedgerEdit(){
   const t = findLedgerEditTarget();
   if(!t) return;
-  const amt = Number($("ledgerEditAmount").value) || 0;
+  const rawE = $("ledgerEditAmount").value.trim();
+  const amt = rawE === "" ? 0 : calcEval(rawE);
+  if(amt === null){ toast("Hisaab sahi nahi likha — jaise 2400-1400", "error"); return; }
   const date = $("ledgerEditDate").value || todayISO();
   if(amt <= 0){ toast("Sahi Amount daalein", "error"); return; }
   if(t.kind === "ledger"){
@@ -886,6 +978,11 @@ function deleteLedgerEdit(){
 }
 function deleteLedgerEntry(id){ ledgerEditKey = "L:" + id; deleteLedgerEdit(); }
 
+// Sabse niche "Kul": Baaki aaya / Diya / Mila / Ab ka Baaki
+function ledgerTotalsHtml(lg){
+  const m = n => "₹" + Math.abs(n).toFixed(2), bal = lg.balance;
+  return `<div class="lg-total"><div><small>Kul Baaki aaya</small><b>${m(lg.kulAaya)}</b></div><div><small>Kul Diya</small><b style="color:#146c33">${m(lg.kulDiye)}</b></div><div><small>Kul Mila</small><b style="color:#c0392b">${m(lg.kulMila)}</b></div><div><small>${bal < 0 ? "Labour ko dena" : "Ab ka Baaki"}</small><b style="color:${bal > 0 ? "#146c33" : (bal < 0 ? "#c0392b" : "#555")}">${m(bal)}</b></div></div>`;
+}
 function renderLedgerModal(){
   const l = DATA.labours.find(x => x.id === currentLedgerLabourId);
   const body = $("ledgerModalBody");
@@ -903,7 +1000,10 @@ function renderLedgerModal(){
     <div class="lg-form ${ledgerEntryMode === "mile" ? "mile" : "diye"}">
       <div class="lg-form-title">${ledgerEntryMode === "mile" ? escapeHtml(l.name) + " se mila" : escapeHtml(l.name) + " ko diya"}</div>
       <div class="row">
-        <div class="field grow"><label>Amount ₹</label><input type="number" id="ledgerEntryAmount" min="0" step="any" placeholder="0"></div>
+        <div class="field grow"><label>Amount ₹ <small style="font-weight:500;color:var(--muted)">(hisaab bhi likh sakte ho: 2400-1400)</small></label><input type="text" class="exprIn" id="ledgerEntryAmount" inputmode="none" autocomplete="off" placeholder="0" value="${escapeHtml(ledgerPrefill)}" oninput="calcLive('ledgerEntryAmount','ledgerEntryAns')"><div class="live bad" id="ledgerEntryAns" style="text-align:right"></div></div>
+      </div>
+      ${calcKeypadHtml("ledgerEntryAmount", "ledgerEntryAns")}
+      <div class="row">
         <div class="field grow"><label>Date</label><input type="date" id="ledgerEntryDate" value="${todayISO()}"></div>
       </div>
       <div class="field"><label>Details (jaise: aadha diya)</label><input type="text" id="ledgerEntryNote" placeholder="Details likhein..."></div>
@@ -924,7 +1024,10 @@ function renderLedgerModal(){
     <div class="lg-form mile">
       <div class="lg-form-title">✏️ Entry badlein</div>
       <div class="row">
-        <div class="field grow"><label>Amount ₹</label><input type="number" id="ledgerEditAmount" min="0" step="any" value="${amt}"></div>
+        <div class="field grow"><label>Amount ₹ <small style="font-weight:500;color:var(--muted)">(hisaab bhi likh sakte ho)</small></label><input type="text" class="exprIn" id="ledgerEditAmount" inputmode="none" autocomplete="off" value="${amt}" oninput="calcLive('ledgerEditAmount','ledgerEditAns')"><div class="live" id="ledgerEditAns" style="text-align:right"></div></div>
+      </div>
+      ${calcKeypadHtml("ledgerEditAmount", "ledgerEditAns")}
+      <div class="row">
         <div class="field grow"><label>Date</label><input type="date" id="ledgerEditDate" value="${dt}"></div>
       </div>
       ${et.kind === "ledger" ? `<div class="field"><label>Details</label><input type="text" id="ledgerEditNote" value="${escapeHtml(nt)}"></div>` : `<input type="hidden" id="ledgerEditNote" value="">`}
@@ -949,6 +1052,7 @@ function renderLedgerModal(){
       <button class="btn btn-orange btn-sm" onclick="downloadLabourKhataPDF('${l.id}')">📄 PDF</button>
       <button class="btn btn-sm" style="background:#25D366;color:#fff" onclick="downloadLabourKhataPDF('${l.id}','share')">📲 WhatsApp</button>
       <button class="btn btn-gray btn-sm" onclick="toggleLedgerProfile()">${ledgerProfileOpen ? "🙈 Profile Chhupayein" : "👷 Profile History"}</button>
+      <button class="btn btn-blue btn-sm" onclick="openLedgerCalc()">🧮 Calculator</button>
     </div>
     ${ledgerProfileOpen ? ledgerProfileHtml(l.id) : ""}
     ${formHtml}${editHtml}
@@ -971,6 +1075,7 @@ function renderLedgerModal(){
         </div>`;
       }).join("") : `<div class="empty">Abhi koi entry nahi — Payment Credit hote hi uska hissa yahan chadh jayega.</div>`}
     </div>
+    ${ledgerTotalsHtml(lg)}
     ${(ledgerEntryMode || et) ? "" : `
     <div class="lg-footer">
       <button class="lg-btn diye" onclick="openLedgerEntryForm('adv')">DIYA ₹</button>
@@ -1685,6 +1790,11 @@ function labourProfileBlockPdfHtml(b){
           <td style="border:1px solid #000;padding:4px;text-align:right">${r.kind === "mile" ? r.amount.toFixed(2) : ""}</td>
           <td style="border:1px solid #000;padding:4px;text-align:right">${r.balanceAfter.toFixed(2)}</td>
         </tr>`).join("")}</tbody>
+        ${(() => { const lg = getLabourLedger(b.labour.id); return `<tfoot><tr style="background:#fff3c4;font-weight:700">
+          <td style="border:1px solid #000;padding:4px;text-align:center" colspan="2">Kul</td>
+          <td style="border:1px solid #000;padding:4px;text-align:right">${(lg.kulAaya + lg.kulDiye).toFixed(2)}</td>
+          <td style="border:1px solid #000;padding:4px;text-align:right">${lg.kulMila.toFixed(2)}</td>
+          <td style="border:1px solid #000;padding:4px;text-align:right">${lg.balance.toFixed(2)}</td></tr></tfoot>`; })()}
       </table>` : ""}
     </div>`;
 }
@@ -3741,14 +3851,20 @@ function generateReport(){
 function reportSelectedIds(){
   return new Set(Array.from(document.querySelectorAll(".rep-row-chk:checked")).map(c => c.value));
 }
+const REPORT_ROWS_PER_PAGE = 50;
 function printReport(){
-  // Print ab screen ki table se nahi, PDF jaisi chhoti saaf table se hota hai (kam margin, ek page me zyada entry)
+  // Print ab screen ki table se nahi, saaf khuli table se: har page par 50 entry, kam margin
   const rows = getReportRowsData();
   if(!rows.length){ toast("Pehle Report Generate karein", "error"); return; }
   const date = $("reportDate") ? $("reportDate").value : "";
+  const pages = Math.ceil(rows.length / REPORT_ROWS_PER_PAGE);
+  let html = "";
+  for(let p = 0; p < pages; p++){
+    html += `<div style="${p < pages - 1 ? "page-break-after:always;" : ""}">` + reportPrintDocHtml(rows.slice(p * REPORT_ROWS_PER_PAGE, (p + 1) * REPORT_ROWS_PER_PAGE), date ? fmtDate(date) : "", p + 1, pages, p * REPORT_ROWS_PER_PAGE) + `</div>`;
+  }
   const doc = document.createElement("div");
   doc.id = "reportPrintDoc";
-  doc.innerHTML = reportPrintDocHtml(rows, date ? fmtDate(date) : "", 1, 1, 0);
+  doc.innerHTML = html;
   document.body.appendChild(doc);
   const st = document.createElement("style");
   st.textContent = "@page{size:A4 portrait;margin:4mm}";
@@ -3785,52 +3901,47 @@ function getReportRowsData(){
 }
 
 function reportPrintDocHtml(pageRows, dateLabel, pageNum, totalPages, startIndex){
-  const nw = "white-space:nowrap;width:1%"; // content jitni hi chaudi, wrap nahi
-  const cell = "border:1px solid #000;padding:2px 3px";
-  const hasCmt = pageRows.some(r => r.comment);   // Comment kisi row me nahi to column hi nahi
+  // v55: Din / Dar / Credit tareekh hataye — baaki kolum khule aur bade. Ek page = 50 entry.
+  const nw = "white-space:nowrap;width:1%";
+  const cell = "border:1px solid #000;padding:0 5px;height:19.4px;line-height:19px;text-align:center;overflow:hidden";
+  const hasCmt = pageRows.some(r => r.comment);
   const rows = pageRows.map((r, i) => `
-    <tr style="page-break-inside:avoid">
-      <td style="${cell};text-align:center;${nw}">${startIndex + i + 1}</td>
-      <td style="${cell};white-space:nowrap">${escapeHtml(r.name)}</td>
+    <tr>
+      <td style="${cell};${nw}">${startIndex + i + 1}</td>
+      <td style="${cell};white-space:nowrap;text-align:left">${escapeHtml(r.name)}</td>
       <td style="${cell};${nw}">${escapeHtml(r.jobcardNo)}</td>
       <td style="${cell};${nw}">${escapeHtml(r.aadhar || "")}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(r.demandDate || "")}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(String(r.kulDin))}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(String(r.pratidin))}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(r.amount)}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(r.labour || "")}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(r.mate)}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(r.diya)}</td>
-      <td style="${cell};text-align:center;font-weight:700;${nw}">${escapeHtml(r.baaki)}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(r.status)}</td>
-      <td style="${cell};text-align:center;${nw}">${escapeHtml(r.credit)}</td>
-      ${hasCmt ? `<td style="${cell}">${escapeHtml(r.comment)}</td>` : ""}
+      <td style="${cell};${nw}">${escapeHtml(r.demandDate || "")}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.amount)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.labour || "")}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.mate)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.diya)}</td>
+      <td style="${cell};font-weight:700;${nw}">${escapeHtml(r.baaki)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.status)}</td>
+      ${hasCmt ? `<td style="${cell};white-space:nowrap;text-align:left;max-width:150px;text-overflow:ellipsis">${escapeHtml(r.comment)}</td>` : ""}
     </tr>`).join("");
-  const th = `border:1px solid #000;padding:2px 3px;background:#f0f0f0`;
+  const th = `border:1px solid #000;padding:0 5px;height:22px;background:#eee;text-align:center`;
   return `
-    <div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:2px">
-      <div style="text-align:center;font-size:12px;font-weight:700;margin:0 0 3px">📊 Report${dateLabel ? " — " + dateLabel : " — Sabhi Dates"} <span style="font-weight:400;font-size:9px">· Labour Job Card System — ${fmtDate(todayISO())}${totalPages > 1 ? ` — Page ${pageNum}/${totalPages}` : ""}</span></div>
-      <table style="width:100%;border-collapse:collapse;font-size:8.5px;line-height:1.15">
+    <div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:11px 12px">
+      <div style="text-align:center;font-size:14px;font-weight:700;margin:0 0 5px">📊 Report${dateLabel ? " — " + dateLabel : " — Sabhi Dates"} <span style="font-weight:400;font-size:11px">· Labour Job Card System — ${fmtDate(todayISO())}${totalPages > 1 ? ` — Page ${pageNum}/${totalPages}` : ""}</span></div>
+      <table style="width:100%;border-collapse:collapse;font-size:11.5px">
         <thead style="display:table-header-group"><tr>
           <th style="${th};${nw}">#</th>
           <th style="${th}">Name</th>
-          <th style="${th};${nw}">Jobcard No.</th>
+          <th style="${th};${nw}">Jobcard</th>
           <th style="${th};${nw}">Aadhaar</th>
           <th style="${th};${nw}">Demand</th>
-          <th style="${th};${nw}">Din</th>
-          <th style="${th};${nw}">Dar ₹</th>
           <th style="${th};${nw}">Kul ₹</th>
           <th style="${th};${nw}">Labour ₹</th>
           <th style="${th};${nw}">Mate ₹</th>
           <th style="${th};${nw}">Diya ₹</th>
           <th style="${th};${nw}">Baaki ₹</th>
           <th style="${th};${nw}">Status</th>
-          <th style="${th};${nw}">Credit</th>
           ${hasCmt ? `<th style="${th}">Comment</th>` : ""}
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
-      <div style="text-align:right;font-size:8px;color:#444;margin-top:3px">Developed by Kurban Ali</div>
+      <div style="text-align:right;font-size:10px;color:#444;margin-top:3px">Developed by Kurban Ali</div>
     </div>`;
 }
 
@@ -3848,7 +3959,7 @@ async function downloadReportPDF(mode){
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
     const margin = 3; // kam se kam margin — poori page use ho
-    const ROWS_PER_PAGE = 55; // ek portrait page me jitni entry fit ho jaayein
+    const ROWS_PER_PAGE = REPORT_ROWS_PER_PAGE; // ek portrait page = 50 entry
     const chunks = [];
     for(let i = 0; i < rows.length; i += ROWS_PER_PAGE) chunks.push(rows.slice(i, i + ROWS_PER_PAGE));
 

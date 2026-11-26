@@ -264,6 +264,16 @@ footer.app-footer{position:fixed;bottom:50px;left:0;right:0;background:rgba(255,
   #reportPrintArea button,#labourPrintArea button{display:none!important}
 }
 
+/* v55: Khata calculator + kul patti */
+.lg-total{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:#fff3c4;border:1.5px solid #e0b93a;border-radius:12px;padding:8px;margin:10px 0 4px;text-align:center}
+.lg-total small{display:block;font-size:10.5px;color:#6b5a1a;font-weight:700}
+.lg-total b{font-size:15px}
+.kp{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.kp button{padding:13px 0;font-size:19px;border:none;border-radius:10px;background:#eef2ef;cursor:pointer;font-weight:700;font-family:inherit;color:var(--text)}
+.kp button.op{background:#d8ebdf;color:var(--green)}.kp button.cl{background:#fde3df;color:var(--red)}
+.live{font-size:22px;font-weight:800;color:var(--green);min-height:30px}
+.live.bad{color:var(--muted);font-size:13px;font-weight:600}
+input.exprIn{font-size:22px;text-align:right;font-weight:700}
 /* v54: Report print — alag chhoti table, poori page, kam margin */
 #reportPrintDoc{display:none}
 @media print{
@@ -1126,7 +1136,7 @@ main{padding-bottom:12px!important}
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
 </script>
-<script src="app.js?v=54"></script>
+<script src="app.js?v=55"></script>
 <script>
 /* Agar app.js load hi na ho (404 / internet / purani cache) to Login button "dead" lagta hai —
    user ko saaf message dikhao ki asli problem kya hai */
