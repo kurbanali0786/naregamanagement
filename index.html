@@ -264,6 +264,14 @@ footer.app-footer{position:fixed;bottom:50px;left:0;right:0;background:rgba(255,
   #reportPrintArea button,#labourPrintArea button{display:none!important}
 }
 
+/* v54: Report print — alag chhoti table, poori page, kam margin */
+#reportPrintDoc{display:none}
+@media print{
+  body.print-report #reportPrintArea{display:none!important}
+  body.print-report #reportPrintDoc{display:block;position:absolute;left:0;top:0;width:100%;visibility:visible}
+  body.print-report #reportPrintDoc *{visibility:visible}
+}
+
 /* ===== v44 redesign ===== */
 .hdr-ic{width:36px;height:36px;border-radius:50%;border:none;background:rgba(255,255,255,.2);color:#fff;font-size:17px;cursor:pointer;display:grid;place-items:center;transition:.15s}
 .hdr-ic:hover{background:rgba(255,255,255,.35);transform:scale(1.06)}
@@ -447,6 +455,7 @@ main{padding-bottom:12px!important}
   .rep-scroll{max-height:calc(100vh - 210px);max-height:calc(100dvh - 210px)}
   .rep-scroll table{font-size:12.5px}
   .rep-scroll th:nth-child(4),.rep-scroll td:nth-child(4){display:none}
+  .rep-scroll th:nth-child(5),.rep-scroll td:nth-child(5){display:none}
   .rep-scroll th:nth-child(2),.rep-scroll td:nth-child(2){display:none}
   .rep-scroll th:nth-child(3),.rep-scroll td:nth-child(3){left:34px}
 }
@@ -656,7 +665,7 @@ main{padding-bottom:12px!important}
         <div class="rep-nav no-print"><button class="btn btn-gray btn-sm" onclick="repScrollBy(-320)">◀ Left</button><button class="btn btn-gray btn-sm" onclick="repScrollBy(320)">Right ▶</button><span>Row par dabao = select ✔ (poori row highlight)</span></div>
         <div class="table-wrap mt rep-scroll">
           <table class="report-table">
-            <thead><tr><th class="nw no-print"><input type="checkbox" onchange="toggleRepSelectAll(this.checked)"></th><th class="nw">#</th><th>Name</th><th>Jobcard No.</th><th class="nw">Demand Date</th><th class="nw">Kul Divas</th><th class="nw">Pratidin ₹</th><th class="nw">Kul Bhugtan ₹</th><th class="nw">Labour ₹</th><th class="nw">Mate ₹</th><th class="nw">Kitna Mila ₹</th><th class="nw">Baaki ₹</th><th class="nw">Mate Status</th><th class="nw">AC Status</th><th class="nw">Credit</th><th class="c-comment">Comment</th></tr></thead>
+            <thead><tr><th class="nw no-print"><input type="checkbox" onchange="toggleRepSelectAll(this.checked)"></th><th class="nw">#</th><th>Name</th><th>Jobcard No.</th><th class="nw">Aadhaar</th><th class="nw">Demand Date</th><th class="nw">Kul Divas</th><th class="nw">Pratidin ₹</th><th class="nw">Kul Bhugtan ₹</th><th class="nw">Labour ₹</th><th class="nw">Mate ₹</th><th class="nw">Kitna Mila ₹</th><th class="nw">Baaki ₹</th><th class="nw">Mate Status</th><th class="nw">AC Status</th><th class="nw">Credit</th><th class="c-comment">Comment</th></tr></thead>
             <tbody id="reportTableBody"></tbody>
           </table>
         </div>
@@ -1117,7 +1126,7 @@ main{padding-bottom:12px!important}
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
 </script>
-<script src="app.js?v=53"></script>
+<script src="app.js?v=54"></script>
 <script>
 /* Agar app.js load hi na ho (404 / internet / purani cache) to Login button "dead" lagta hai —
    user ko saaf message dikhao ki asli problem kya hai */

@@ -76,8 +76,17 @@ function fmtDate(iso){
   const [y, m, d] = iso.split("-");
   return `${d}-${m}-${y}`;
 }
+// Bharat (device) ki aaj ki tareekh — pehle UTC leta tha, isse raat 12 se subah 5:30 tak kal ki date aati thi
+function localISO(d){
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
 function todayISO(){
-  return new Date().toISOString().split("T")[0];
+  return localISO(new Date());
+}
+// 12 ank ka Aadhaar 4-4-4 me (Print/Report ke liye)
+function fmtAadhar(a){
+  const d = String(a || "").replace(/\D/g, "");
+  return d.length === 12 ? d.replace(/(\d{4})(\d{4})(\d{4})/, "$1 $2 $3") : String(a || "");
 }
 
 /* ---------------------------------------------------------------
@@ -399,7 +408,8 @@ function initStorage(uid){
         acCredits: toArray(val && val.acCredits),
         trash: toArray(val && val.trash),
         ledger: toArray(val && val.ledger),
-        formLists: toArray(val && val.formLists)
+        formLists: toArray(val && val.formLists),
+        migMilaV45: !!(val && val.migMilaV45)
       };
       renderAll();
     }, err => {
@@ -425,7 +435,8 @@ function fallbackToLocalStorage(uid){
         acCredits: toArray(parsed.acCredits),
         trash: toArray(parsed.trash),
         ledger: toArray(parsed.ledger),
-        formLists: toArray(parsed.formLists)
+        formLists: toArray(parsed.formLists),
+        migMilaV45: !!parsed.migMilaV45
       };
     } catch(e){ console.warn("LocalStorage parse error", e); }
   } else {
@@ -1457,7 +1468,7 @@ function setLpQuickRange(type, btn){
   document.querySelectorAll(".lp-quick-btn").forEach(b => b.classList.remove("active"));
   if(btn) btn.classList.add("active");
 
-  const toISO = d => d.toISOString().split("T")[0];
+  const toISO = localISO;
   if(type === "all"){
     if($("lpFromDate")) $("lpFromDate").value = "";
     if($("lpToDate")) $("lpToDate").value = "";
@@ -1940,14 +1951,17 @@ function importDataJSON(event){
     try{
       parsed = JSON.parse(e.target.result);
       if(!parsed || typeof parsed !== "object") throw new Error("invalid");
+      // Sahi backup me labours/demands/payments me se kuch to hona chahiye (warna koi aur JSON file hai)
+      if(!["labours", "demands", "payments", "acCredits"].some(k => parsed[k] !== undefined)) throw new Error("not a backup");
     } catch(err){
-      toast("Ye file sahi Backup JSON nahi hai", "error");
+      toast("Ye is app ki Backup file nahi hai — Restore nahi kiya", "error");
       event.target.value = "";
       return;
     }
+    const nL = toArray(parsed.labours).length, nD = toArray(parsed.demands).length, nP = toArray(parsed.payments).length;
 
     showConfirm(
-      "Backup file load karne se aapka MOJUDA data poora badal jaayega (overwrite ho jaayega). Kya aap sure hain?",
+      "Is file me " + nL + " Labour, " + nD + " Demand, " + nP + " Payment hain. Load karne se aapka MOJUDA data poora badal jaayega (overwrite). Kya aap sure hain?",
       () => {
         DATA = {
           labours: toArray(parsed.labours),
@@ -1956,7 +1970,8 @@ function importDataJSON(event){
           acCredits: toArray(parsed.acCredits),
           trash: toArray(parsed.trash),
           ledger: toArray(parsed.ledger),
-        formLists: toArray(parsed.formLists)
+          formLists: toArray(parsed.formLists),
+          migMilaV45: !!parsed.migMilaV45
         };
         persist();
         renderAll();
@@ -3625,7 +3640,7 @@ function getReportRows(){
 
   const q = ($("reportSearch") ? $("reportSearch").value : "").trim().toLowerCase();
   let demandList = date ? DATA.demands.filter(d => d.date === date) : DATA.demands.slice();
-  if(q) demandList = demandList.filter(d => { const l = labMap[d.labourId] || {}; return (String(l.name || "") + " " + String(l.jobcardNo || "")).toLowerCase().includes(q); });
+  if(q) demandList = demandList.filter(d => { const l = labMap[d.labourId] || {}; const nm = (String(l.name || "") + " " + String(l.jobcardNo || "")).toLowerCase(); return nm.includes(q) || String(l.aadhar || "").includes(q.replace(/\s+/g, "")); });
   demandList.sort((a, b) => b.date.localeCompare(a.date));
 
   let rows = demandList.map(d => {
@@ -3683,6 +3698,7 @@ function generateReport(){
         <td class="nw">${i + 1}</td>
         <td>${escapeHtml(l.name || "—")}</td>
         <td>${escapeHtml(l.jobcardNo || "—")}</td>
+        <td class="nw">${escapeHtml(fmtAadhar(l.aadhar) || "—")}</td>
         <td class="nw">${fmtDate(d.date)}</td>
         <td class="nw">${d.kulDin ?? ""}</td>
         <td class="nw">${d.pratidin ?? ""}</td>
@@ -3726,21 +3742,20 @@ function reportSelectedIds(){
   return new Set(Array.from(document.querySelectorAll(".rep-row-chk:checked")).map(c => c.value));
 }
 function printReport(){
-  const selIds = reportSelectedIds();
-  if(selIds.size) document.querySelectorAll("#reportTableBody tr").forEach(tr => {
-    const c = tr.querySelector(".rep-row-chk");
-    if(!c || !c.checked) tr.classList.add("rep-unsel");
-  });
-  const clearSel = () => document.querySelectorAll("#reportTableBody tr.rep-unsel").forEach(tr => tr.classList.remove("rep-unsel"));
-  const hasComments = DATA.demands.some(d => d.comment && String(d.comment).trim());
-  const reportArea = $("reportPrintArea");
-  if(!hasComments) reportArea.classList.add("no-comments");
+  // Print ab screen ki table se nahi, PDF jaisi chhoti saaf table se hota hai (kam margin, ek page me zyada entry)
+  const rows = getReportRowsData();
+  if(!rows.length){ toast("Pehle Report Generate karein", "error"); return; }
+  const date = $("reportDate") ? $("reportDate").value : "";
+  const doc = document.createElement("div");
+  doc.id = "reportPrintDoc";
+  doc.innerHTML = reportPrintDocHtml(rows, date ? fmtDate(date) : "", 1, 1, 0);
+  document.body.appendChild(doc);
   const st = document.createElement("style");
-  st.textContent = "@page{size:A4 portrait;margin:8mm}";
+  st.textContent = "@page{size:A4 portrait;margin:4mm}";
   document.head.appendChild(st);
   document.body.classList.add("print-report");
   window.print();
-  setTimeout(() => { document.body.classList.remove("print-report"); st.remove(); clearSel(); if(!hasComments) reportArea.classList.remove("no-comments"); }, 500);
+  setTimeout(() => { document.body.classList.remove("print-report"); st.remove(); doc.remove(); }, 800);
 }
 
 /* ================================================================
@@ -3752,6 +3767,7 @@ function getReportRowsData(){
   return getReportRows().filter(r => !selIds.size || (r.p && selIds.has(r.p.id))).map(r => ({
     name: r.l.name || "—",
     jobcardNo: r.l.jobcardNo || "—",
+    aadhar: fmtAadhar(r.l.aadhar),
     demandDate: fmtDate(r.d.date),
     kulDin: r.d.kulDin ?? "",
     pratidin: r.d.pratidin ?? "",
@@ -3770,12 +3786,14 @@ function getReportRowsData(){
 
 function reportPrintDocHtml(pageRows, dateLabel, pageNum, totalPages, startIndex){
   const nw = "white-space:nowrap;width:1%"; // content jitni hi chaudi, wrap nahi
-  const cell = "border:1px solid #000;padding:4px";
+  const cell = "border:1px solid #000;padding:2px 3px";
+  const hasCmt = pageRows.some(r => r.comment);   // Comment kisi row me nahi to column hi nahi
   const rows = pageRows.map((r, i) => `
-    <tr>
+    <tr style="page-break-inside:avoid">
       <td style="${cell};text-align:center;${nw}">${startIndex + i + 1}</td>
-      <td style="${cell}">${escapeHtml(r.name)}</td>
+      <td style="${cell};white-space:nowrap">${escapeHtml(r.name)}</td>
       <td style="${cell};${nw}">${escapeHtml(r.jobcardNo)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.aadhar || "")}</td>
       <td style="${cell};text-align:center;${nw}">${escapeHtml(r.demandDate || "")}</td>
       <td style="${cell};text-align:center;${nw}">${escapeHtml(String(r.kulDin))}</td>
       <td style="${cell};text-align:center;${nw}">${escapeHtml(String(r.pratidin))}</td>
@@ -3786,18 +3804,18 @@ function reportPrintDocHtml(pageRows, dateLabel, pageNum, totalPages, startIndex
       <td style="${cell};text-align:center;font-weight:700;${nw}">${escapeHtml(r.baaki)}</td>
       <td style="${cell};text-align:center;${nw}">${escapeHtml(r.status)}</td>
       <td style="${cell};text-align:center;${nw}">${escapeHtml(r.credit)}</td>
-      <td style="${cell}">${escapeHtml(r.comment)}</td>
+      ${hasCmt ? `<td style="${cell}">${escapeHtml(r.comment)}</td>` : ""}
     </tr>`).join("");
-  const th = `border:1px solid #000;padding:4px;background:#f0f0f0`;
+  const th = `border:1px solid #000;padding:2px 3px;background:#f0f0f0`;
   return `
-    <div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:6px;border:1px solid #000">
-      <h2 style="text-align:center;font-size:16px;margin:0">📊 Report${dateLabel ? " — " + dateLabel : " — Sabhi Dates"}</h2>
-      <p style="text-align:center;font-size:10.5px;margin:4px 0 10px">Labour Job Card System — ${fmtDate(todayISO())}${totalPages > 1 ? ` — Page ${pageNum}/${totalPages}` : ""}</p>
-      <table style="width:100%;border-collapse:collapse;font-size:9.5px">
-        <thead><tr>
+    <div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:2px">
+      <div style="text-align:center;font-size:12px;font-weight:700;margin:0 0 3px">📊 Report${dateLabel ? " — " + dateLabel : " — Sabhi Dates"} <span style="font-weight:400;font-size:9px">· Labour Job Card System — ${fmtDate(todayISO())}${totalPages > 1 ? ` — Page ${pageNum}/${totalPages}` : ""}</span></div>
+      <table style="width:100%;border-collapse:collapse;font-size:8.5px;line-height:1.15">
+        <thead style="display:table-header-group"><tr>
           <th style="${th};${nw}">#</th>
           <th style="${th}">Name</th>
           <th style="${th};${nw}">Jobcard No.</th>
+          <th style="${th};${nw}">Aadhaar</th>
           <th style="${th};${nw}">Demand</th>
           <th style="${th};${nw}">Din</th>
           <th style="${th};${nw}">Dar ₹</th>
@@ -3808,11 +3826,11 @@ function reportPrintDocHtml(pageRows, dateLabel, pageNum, totalPages, startIndex
           <th style="${th};${nw}">Baaki ₹</th>
           <th style="${th};${nw}">Status</th>
           <th style="${th};${nw}">Credit</th>
-          <th style="${th}">Comment</th>
+          ${hasCmt ? `<th style="${th}">Comment</th>` : ""}
         </tr></thead>
         <tbody>${rows}</tbody>
       </table>
-      <p style="text-align:right;font-size:10px;color:#444;margin-top:12px;border-top:1px solid #999;padding-top:5px">Developed by Kurban Ali</p>
+      <div style="text-align:right;font-size:8px;color:#444;margin-top:3px">Developed by Kurban Ali</div>
     </div>`;
 }
 
@@ -3829,8 +3847,8 @@ async function downloadReportPDF(mode){
     const pdf = new jsPDF("p", "mm", "a4"); // Portrait
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
-    const margin = 4; // kam margin — poori page use ho
-    const ROWS_PER_PAGE = 32; // ek portrait page me jitni entry fit ho jaayein
+    const margin = 3; // kam se kam margin — poori page use ho
+    const ROWS_PER_PAGE = 55; // ek portrait page me jitni entry fit ho jaayein
     const chunks = [];
     for(let i = 0; i < rows.length; i += ROWS_PER_PAGE) chunks.push(rows.slice(i, i + ROWS_PER_PAGE));
 
@@ -3838,7 +3856,7 @@ async function downloadReportPDF(mode){
     const dateLabel = date ? fmtDate(date) : "";
 
     const container = document.createElement("div");
-    container.style.cssText = "position:fixed;left:-10000px;top:0;width:700px;background:#fff";
+    container.style.cssText = "position:fixed;left:-10000px;top:0;width:760px;background:#fff";
     document.body.appendChild(container);
     try{
       for(let p = 0; p < chunks.length; p++){
@@ -3847,9 +3865,11 @@ async function downloadReportPDF(mode){
         const canvas = await html2canvas(container.firstElementChild, { scale: 2, backgroundColor: "#ffffff", logging: false });
         if(!canvas || !canvas.width) throw new Error("blank canvas");
         const imgWidth = pageWidth - margin * 2;
-        const imgHeight = Math.min((canvas.height * imgWidth) / canvas.width, pageHeight - margin * 2);
+        let w = imgWidth, h = (canvas.height * w) / canvas.width;
+        const maxH = pageHeight - margin * 2;
+        if(h > maxH){ h = maxH; w = (canvas.width * h) / canvas.height; } // chaudai-lambai ka anupat na bigde
         if(p > 0) pdf.addPage();
-        pdf.addImage(canvas.toDataURL("image/png", 1.0), "PNG", margin, margin, imgWidth, imgHeight);
+        pdf.addImage(canvas.toDataURL("image/png", 1.0), "PNG", margin, margin, w, h);
       }
     } finally { document.body.removeChild(container); }
     await finalizePdf(pdf, `Report_${date || "All"}_${todayISO()}.pdf`, mode);
@@ -4704,8 +4724,18 @@ function updateUndoButtons(){
   renderTodayBar();
 }
 function undoLast(){
+  const top = undoStack[undoStack.length - 1];
+  if(!top){ toast("Wapas karne layak kuch nahi", "error"); return; }
+  // Is kaam ke baad kuch aur badla hai to wo bhi wapas ho jayega — pehle pooch lo
+  if(top.after && JSON.stringify(DATA) !== top.after){
+    showConfirm('"' + top.label + '" ke baad aapne kuch aur bhi badla hai. Wapas karne par wo naya kaam bhi hat jayega. Phir bhi wapas karein?', doUndo, "Wapas karein?");
+    return;
+  }
+  doUndo();
+}
+function doUndo(){
   const u = undoStack.pop();
-  if(!u){ toast("Wapas karne layak kuch nahi", "error"); return; }
+  if(!u) return;
   DATA = JSON.parse(u.snap);
   persist();
   renderAll();
@@ -4720,7 +4750,7 @@ function wrapUndo(name, label){
     const snap = JSON.stringify(DATA);
     const r = f.apply(this, arguments);
     if(JSON.stringify(DATA) !== snap){
-      undoStack.push({ label, snap });
+      undoStack.push({ label, snap, after: JSON.stringify(DATA) });
       if(undoStack.length > 5) undoStack.shift();
       updateUndoButtons();
     }
