@@ -278,7 +278,7 @@ footer.app-footer{position:fixed;bottom:50px;left:0;right:0;background:rgba(255,
 body.is-locked{overflow:hidden}
 @media print{#lockScreen{display:none!important}}
 /* v55: Khata calculator + kul patti */
-.lg-total{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:#fff3c4;border:1.5px solid #e0b93a;border-radius:12px;padding:8px;margin:10px 0 4px;text-align:center}
+.lg-total{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;background:#fff3c4;border:1.5px solid #e0b93a;border-radius:12px;padding:8px;margin:10px 0 4px;text-align:center}
 .lg-total small{display:block;font-size:10.5px;color:#6b5a1a;font-weight:700}
 .lg-total b{font-size:15px}
 .kp{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
@@ -517,6 +517,20 @@ main{padding-bottom:12px!important}
   .xs-scroll tbody tr.rep-sel td{background:#fff0a8 !important;box-shadow:inset 0 2px 0 #e0a020,inset 0 -2px 0 #e0a020}
   .mila-tick{width:18px;height:18px}
 }
+
+/* ===== v58 — phone: page side me slide NA ho; sirf table apni jagah scroll ho ===== */
+html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-y pinch-zoom}
+body{position:relative;width:100%}
+@supports (overflow:clip){html,body{overflow-x:clip}}
+main,header.app-header,.card,.modal,.modal-lg,.auth-card{max-width:100%;min-width:0}
+.modal,.modal-lg{overflow-x:hidden}
+.overlay,[id$=Overlay]{overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y}
+.table-wrap,.rep-scroll,.xs-scroll,nav.tabs,div[style*="overflow:auto"],div[style*="overflow-x:auto"]{touch-action:pan-x pan-y pinch-zoom;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;max-width:100%}
+input,select,textarea,button{max-width:100%}
+input[type=date],input[type=month],input[type=time]{min-width:0;width:100%;-webkit-appearance:none;appearance:none}
+.row>*{min-width:0}
+.chk-item{min-width:0;max-width:100%}
+@media(min-width:1024px){main{max-width:1100px;margin-left:auto;margin-right:auto}}
 </style>
 </head>
 <body>
@@ -1159,7 +1173,7 @@ main{padding-bottom:12px!important}
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
 </script>
-<script src="app.js?v=57"></script>
+<script src="app.js?v=58"></script>
 <script>
 /* Agar app.js load hi na ho (404 / internet / purani cache) to Login button "dead" lagta hai —
    user ko saaf message dikhao ki asli problem kya hai */

@@ -424,6 +424,7 @@ function initStorage(uid){
         formLists: toArray(val && val.formLists),
         migMilaV45: !!(val && val.migMilaV45)
       };
+      SYNC_BASE = JSON.parse(JSON.stringify(DATA));
       renderAll();
     }, err => {
       console.warn("Firebase error, switching to offline:", err);
@@ -459,6 +460,32 @@ function fallbackToLocalStorage(uid){
   toast("Offline Mode — LocalStorage me save ho raha hai", "info");
 }
 
+/* ---- v58: Do-device safety — 3-way merge (server + base + local) ---- */
+let SYNC_BASE = null;
+const SYNC_KEYS = ["labours","demands","payments","acCredits","trash","ledger","formLists"];
+function syncKey(it){ return (it && it.id != null) ? "id:"+it.id : "j:"+JSON.stringify(it); }
+function mergeArr(server, base, local){
+  const S = toArray(server), B = toArray(base), L = toArray(local);
+  const bm = new Map(B.map(x => [syncKey(x), JSON.stringify(x)]));
+  const lm = new Map(L.map(x => [syncKey(x), x]));
+  const out = [], seen = new Set();
+  S.forEach(sv => {
+    const k = syncKey(sv);
+    if(bm.has(k) && !lm.has(k)) return;                    // yahan se delete hua tha
+    if(lm.has(k) && bm.has(k) && JSON.stringify(lm.get(k)) !== bm.get(k)){ out.push(lm.get(k)); }  // yahan edit hua
+    else out.push(sv);                                      // server ka naya/ya waisa hi
+    seen.add(k);
+  });
+  L.forEach(lv => { const k = syncKey(lv); if(!seen.has(k) && !bm.has(k)) out.push(lv); }); // yahan naya jodha
+  return out;
+}
+function mergeDB(server, base, local){
+  const out = {};
+  SYNC_KEYS.forEach(k => { out[k] = mergeArr(server && server[k], base && base[k], local[k]); });
+  out.migMilaV45 = !!(local.migMilaV45 || (server && server.migMilaV45));
+  return out;
+}
+
 function persist(){
   // Save karne se pehle hamesha proper Array normalize kar do — kabhi kabhi
   // Firebase se aaya hua data ya koi bhi mutation object bana sakta hai,
@@ -472,7 +499,8 @@ function persist(){
   DATA.formLists = toArray(DATA.formLists);
 
   if(firebaseEnabled && dbRef){
-    dbRef.set(DATA).catch(err => {
+    const localSnap = JSON.parse(JSON.stringify(DATA)), baseSnap = SYNC_BASE;
+    dbRef.transaction(cur => mergeDB(cur, baseSnap, localSnap)).catch(err => {
       console.warn("Cloud save failed, falling back to local:", err);
       if(currentUser) localStorage.setItem(LS_KEY_PREFIX + currentUser.uid, JSON.stringify(DATA));
       toast("Cloud save fail hua, LocalStorage me save kiya", "error");
@@ -527,7 +555,11 @@ function renderAll(){
    Mate Share "Mila / Pending" ka nishan Demand ke COMMENT se aata hai:
    Comment khaali = ⏳ Pending, kuch likha ho = ✅ Mila. Comment sirf 📊 Report tab me edit hota hai.
 ================================================================ */
-const EMPTY_LEDGER = { rows: [], balance: 0, kulAaya: 0, kulMila: 0, kulDiye: 0 };
+function splitBaaki(aaya, diye, mila){
+  const cr = Math.max(0, aaya - mila), dy = diye - Math.max(0, mila - aaya);
+  return { cred: round2(cr), diya: round2(dy) };
+}
+const EMPTY_LEDGER = { rows: [], credBaaki: 0, diyaBaaki: 0, balance: 0, kulAaya: 0, kulMila: 0, kulDiye: 0 };
 
 function round2(n){ return Math.round((Number(n) || 0) * 100) / 100; }
 
@@ -642,7 +674,8 @@ function computeLedgers(onlyLabourId, ignoreSeason){
       r.balanceAfter = bal;
     });
     const wt = (wait[lid] || []).filter(w => ignoreSeason || inSeason(w.date));
-    out[lid] = { rows, balance: bal, kulAaya, kulMila, kulDiye, waiting: wt };
+    const sp = splitBaaki(kulAaya, kulDiye, kulMila);
+    out[lid] = { rows, balance: bal, kulAaya, kulMila, kulDiye, credBaaki: sp.cred, diyaBaaki: sp.diya, waiting: wt };
   });
   Object.keys(wait).forEach(lid => {
     if(!out[lid]) out[lid] = { rows: [], balance: 0, kulAaya: 0, kulMila: 0, kulDiye: 0, waiting: wait[lid].filter(w => ignoreSeason || inSeason(w.date)) };
@@ -760,6 +793,7 @@ function renderKhataListInto(elId, term){
         <div style="text-align:right">
           <div class="badge ${cls}" style="font-size:13px">${balTxt}</div>
           <div style="font-size:10.5px;color:var(--muted);margin-top:2px">${sub}</div>
+          ${(lg.credBaaki || lg.diyaBaaki) ? `<div style="font-size:10.5px;margin-top:3px;line-height:1.5;white-space:nowrap"><span style="color:#146c33">💳 Credit ₹${lg.credBaaki.toFixed(0)}</span><br><span style="color:#a8620a">🤝 Diya ₹${lg.diyaBaaki.toFixed(0)}</span></div>` : ""}
         </div>
         <div class="kh-act" onclick="event.stopPropagation()">
           <button class="btn btn-green btn-sm" title="Mila likho" onclick="openQuickMila('${l.id}')">💰</button>
@@ -1019,7 +1053,7 @@ function deleteLedgerEntry(id){ ledgerEditKey = "L:" + id; deleteLedgerEdit(); }
 // Sabse niche "Kul": Baaki aaya / Diya / Mila / Ab ka Baaki
 function ledgerTotalsHtml(lg){
   const m = n => "₹" + Math.abs(n).toFixed(2), bal = lg.balance;
-  return `<div class="lg-total"><div><small>Kul Baaki aaya</small><b>${m(lg.kulAaya)}</b></div><div><small>Kul Diya</small><b style="color:#146c33">${m(lg.kulDiye)}</b></div><div><small>Kul Mila</small><b style="color:#c0392b">${m(lg.kulMila)}</b></div><div><small>${bal < 0 ? "Labour ko dena" : "Ab ka Baaki"}</small><b style="color:${bal > 0 ? "#146c33" : (bal < 0 ? "#c0392b" : "#555")}">${m(bal)}</b></div></div>`;
+  return `<div class="lg-total"><div><small>Kul Baaki aaya</small><b>${m(lg.kulAaya)}</b></div><div><small>Kul Diya</small><b style="color:#146c33">${m(lg.kulDiye)}</b></div><div><small>Kul Mila</small><b style="color:#c0392b">${m(lg.kulMila)}</b></div><div><small>💳 Credit baaki</small><b style="color:#146c33">${(lg.credBaaki < 0 ? "−" : "") + m(lg.credBaaki)}</b></div><div><small>🤝 Diya baaki</small><b style="color:#a8620a">${(lg.diyaBaaki < 0 ? "−" : "") + m(lg.diyaBaaki)}</b></div><div><small>${bal < 0 ? "Labour ko dena" : "Ab ka Baaki"}</small><b style="color:${bal > 0 ? "#146c33" : (bal < 0 ? "#c0392b" : "#555")}">${m(bal)}</b></div></div>`;
 }
 function renderLedgerModal(){
   const l = DATA.labours.find(x => x.id === currentLedgerLabourId);
@@ -5352,15 +5386,18 @@ function computeMonthReport(ym){
   const start = ym + "-01", end = ym + "-31";
   DATA.labours.forEach(l => {
     const rows = (all[l.id] || { rows: [] }).rows;
-    let op = 0, A = 0, D = 0, M = 0;
+    let op = 0, A = 0, D = 0, M = 0, cA = 0, cD = 0, cM = 0;
     rows.forEach(r => {
       const sg = r.kind === "mile" ? -r.amount : r.amount;
-      if(String(r.date) < start) op += sg;
-      else if(String(r.date) <= end){ if(r.kind === "due") A += r.amount; else if(r.kind === "mile") M += r.amount; else D += r.amount; }
+      const d = String(r.date);
+      if(d <= end){ if(r.kind === "due") cA += r.amount; else if(r.kind === "mile") cM += r.amount; else cD += r.amount; }
+      if(d < start) op += sg;
+      else if(d <= end){ if(r.kind === "due") A += r.amount; else if(r.kind === "mile") M += r.amount; else D += r.amount; }
     });
+    const sp = splitBaaki(cA, cD, cM);
     op = round2(op);
     if(!op && !A && !D && !M) return;
-    out.push({ l, op, A: round2(A), D: round2(D), M: round2(M), cl: round2(op + A + D - M) });
+    out.push({ l, op, A: round2(A), D: round2(D), M: round2(M), cl: round2(op + A + D - M), cred: sp.cred, dy: sp.diya });
   });
   out.sort((a, b) => a.l.name.localeCompare(b.l.name));
   return out;
@@ -5369,15 +5406,15 @@ let monthSel = "";
 function openMonth(){
   const ml = monthList(); if(!monthSel || !ml.includes(monthSel)) monthSel = ml[0];
   const rows = computeMonthReport(monthSel);
-  const T = rows.reduce((t, r) => ({ op: t.op + r.op, A: t.A + r.A, D: t.D + r.D, M: t.M + r.M, cl: t.cl + r.cl }), { op: 0, A: 0, D: 0, M: 0, cl: 0 });
+  const T = rows.reduce((t, r) => ({ op: t.op + r.op, A: t.A + r.A, D: t.D + r.D, M: t.M + r.M, cl: t.cl + r.cl, cred: t.cred + r.cred, dy: t.dy + r.dy }), { op: 0, A: 0, D: 0, M: 0, cl: 0, cred: 0, dy: 0 });
   const m = n => (n < 0 ? "−" : "") + "₹" + Math.abs(round2(n)).toLocaleString("en-IN");
   dynModal("monthOverlay", `<h3 style="margin:0 0 6px;color:var(--green)">📅 Mahine ka Hisaab</h3>
     <div class="row"><div class="field grow"><label>Mahina</label><select onchange="monthSel=this.value;openMonth()">${ml.map(x => `<option value="${x}" ${x === monthSel ? "selected" : ""}>${ymLabel(x)}</option>`).join("")}</select></div>
     <button class="btn btn-orange btn-sm" style="align-self:flex-end" onclick="downloadMonthPDF('download')">📄 PDF</button><button class="btn btn-sm" style="align-self:flex-end;background:#25D366;color:#fff" onclick="downloadMonthPDF('share')">📲</button></div>
     <p style="font-size:12px;color:var(--muted);margin:6px 0">Har Labour ki ek pankti. Purana Baaki + is mahine ka Baaki aaya + Diya − Mila = ab ka Baaki. (Saal ka chunav yahan nahi lagta, hamesha poora hisaab.)</p>
-    <div style="overflow:auto"><table class="tbl2"><thead><tr><th class="l">Labour</th><th>Purana Baaki</th><th>Baaki aaya</th><th>Diya</th><th>Mila</th><th>Ab ka Baaki</th></tr></thead><tbody>
-    ${rows.length ? rows.map(r => `<tr><td class="l">${escapeHtml(r.l.name)}</td><td>${m(r.op)}</td><td>${m(r.A)}</td><td>${m(r.D)}</td><td>${m(r.M)}</td><td><b style="color:${r.cl >= 0 ? "#146c33" : "#c0392b"}">${m(r.cl)}</b></td></tr>`).join("") : `<tr><td colspan="6" class="empty">Is mahine koi hisaab nahi</td></tr>`}
-    </tbody><tfoot><tr><td class="l">Kul</td><td>${m(T.op)}</td><td>${m(T.A)}</td><td>${m(T.D)}</td><td>${m(T.M)}</td><td>${m(T.cl)}</td></tr></tfoot></table></div>`, 640);
+    <div style="overflow:auto"><table class="tbl2"><thead><tr><th class="l">Labour</th><th>Purana Baaki</th><th>Baaki aaya</th><th>Diya</th><th>Mila</th><th>Ab ka Baaki</th><th>💳 Credit baaki</th><th>🤝 Diya baaki</th></tr></thead><tbody>
+    ${rows.length ? rows.map(r => `<tr><td class="l">${escapeHtml(r.l.name)}</td><td>${m(r.op)}</td><td>${m(r.A)}</td><td>${m(r.D)}</td><td>${m(r.M)}</td><td><b style="color:${r.cl >= 0 ? "#146c33" : "#c0392b"}">${m(r.cl)}</b></td><td>${m(r.cred)}</td><td>${m(r.dy)}</td></tr>`).join("") : `<tr><td colspan="8" class="empty">Is mahine koi hisaab nahi</td></tr>`}
+    </tbody><tfoot><tr><td class="l">Kul</td><td>${m(T.op)}</td><td>${m(T.A)}</td><td>${m(T.D)}</td><td>${m(T.M)}</td><td>${m(T.cl)}</td><td>${m(T.cred)}</td><td>${m(T.dy)}</td></tr></tfoot></table></div>`, 640);
 }
 function monthPageHtml(rows, T, ym, pageNo, pages, startNo){
   const c = "border:1px solid #000;padding:0 6px;height:21px;line-height:20px;text-align:right;white-space:nowrap";
@@ -5385,9 +5422,9 @@ function monthPageHtml(rows, T, ym, pageNo, pages, startNo){
   const th = "border:1px solid #000;padding:0 6px;height:23px;background:#eee";
   return `<div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:12px 14px">
     <div style="text-align:center;font-size:15px;font-weight:700;margin-bottom:6px">📅 Mahine ka Hisaab — ${ymLabel(ym)} <span style="font-weight:400;font-size:11px">· ${fmtDate(todayISO())}${pages > 1 ? " · Page " + pageNo + "/" + pages : ""}</span></div>
-    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="${th}">#</th><th style="${th};text-align:left">Labour</th><th style="${th}">Purana Baaki</th><th style="${th}">Baaki aaya</th><th style="${th}">Diya</th><th style="${th}">Mila</th><th style="${th}">Ab ka Baaki</th></tr></thead><tbody>
-    ${rows.map((r, i) => `<tr><td style="${c};text-align:center">${startNo + i + 1}</td><td style="${c};text-align:left">${escapeHtml(r.l.name)}</td><td style="${c}">${m(r.op)}</td><td style="${c}">${m(r.A)}</td><td style="${c}">${m(r.D)}</td><td style="${c}">${m(r.M)}</td><td style="${c};font-weight:700">${m(r.cl)}</td></tr>`).join("")}
-    ${pageNo === pages ? `<tr style="background:#fff3c4;font-weight:700"><td style="${c}" colspan="2">Kul</td><td style="${c}">${m(T.op)}</td><td style="${c}">${m(T.A)}</td><td style="${c}">${m(T.D)}</td><td style="${c}">${m(T.M)}</td><td style="${c}">${m(T.cl)}</td></tr>` : ""}
+    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="${th}">#</th><th style="${th};text-align:left">Labour</th><th style="${th}">Purana Baaki</th><th style="${th}">Baaki aaya</th><th style="${th}">Diya</th><th style="${th}">Mila</th><th style="${th}">Ab ka Baaki</th><th style="${th}">Credit baaki</th><th style="${th}">Diya baaki</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr><td style="${c};text-align:center">${startNo + i + 1}</td><td style="${c};text-align:left">${escapeHtml(r.l.name)}</td><td style="${c}">${m(r.op)}</td><td style="${c}">${m(r.A)}</td><td style="${c}">${m(r.D)}</td><td style="${c}">${m(r.M)}</td><td style="${c};font-weight:700">${m(r.cl)}</td><td style="${c}">${m(r.cred)}</td><td style="${c}">${m(r.dy)}</td></tr>`).join("")}
+    ${pageNo === pages ? `<tr style="background:#fff3c4;font-weight:700"><td style="${c}" colspan="2">Kul</td><td style="${c}">${m(T.op)}</td><td style="${c}">${m(T.A)}</td><td style="${c}">${m(T.D)}</td><td style="${c}">${m(T.M)}</td><td style="${c}">${m(T.cl)}</td><td style="${c}">${m(T.cred)}</td><td style="${c}">${m(T.dy)}</td></tr>` : ""}
     </tbody></table><div style="text-align:right;font-size:10px;color:#444;margin-top:4px">Developed by Kurban Ali</div></div>`;
 }
 async function downloadMonthPDF(mode){
