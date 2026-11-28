@@ -3,11 +3,11 @@
    Developed by Kurban Ali
    ============================================================ */
 
-const CACHE_NAME = "labour-jobcard-v55";
+const CACHE_NAME = "labour-jobcard-v56";
 const ASSETS = [
   "./",
   "./index.html",
-  "./app.js?v=55",
+  "./app.js?v=56",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png"

@@ -551,7 +551,7 @@ function paymentMateStatus(p, paidMap){
 function demandCommentStatus(d){ return "pending"; } // v45: comment ab sirf note hai
 
 // Saare Labour ka khata ek hi baar me (onlyLabourId do to sirf us Labour ka)
-function computeLedgers(onlyLabourId){
+function computeLedgers(onlyLabourId, ignoreSeason){
   const acMap = {}, demMap = {};
   DATA.acCredits.forEach(a => { acMap[a.date + "|" + a.labourId] = a; });
   DATA.demands.forEach(d => { demMap[d.date + "|" + d.labourId] = d; });
@@ -602,7 +602,24 @@ function computeLedgers(onlyLabourId){
 
   const out = {};
   Object.keys(by).forEach(lid => {
-    const rows = by[lid].slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.order - b.order);
+    let rows = by[lid].slice().sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.order - b.order);
+    // v56: Saal / Season — chune hue saal ke hi rows; pichhla Baaki (agar chuna ho) shuruaat me ek pankti
+    const sr = ignoreSeason ? null : seasonRange();
+    if(sr){
+      let open = 0; const inS = [];
+      rows.forEach(r => {
+        const d = String(r.date);
+        if(d < sr.s) open += (r.kind === "mile" ? -r.amount : r.amount);
+        else if(d <= sr.e) inS.push(r);
+      });
+      open = round2(open);
+      if(seasonCarry() && open !== 0){
+        inS.unshift(open > 0
+          ? { kind: "due", synthetic: true, date: sr.s, amount: open, order: -1, comment: "Pichhle saal se baaki" }
+          : { kind: "mile", synthetic: true, date: sr.s, amount: -open, order: -1, comment: "Pichhle saal ka (Labour ko dena)" });
+      }
+      rows = inS;
+    }
     let bal = 0, kulAaya = 0, kulMila = 0, kulDiye = 0;
     rows.forEach(r => {
       if(r.kind === "due"){ bal += r.amount; kulAaya += r.amount; }
@@ -611,15 +628,16 @@ function computeLedgers(onlyLabourId){
       bal = round2(bal);
       r.balanceAfter = bal;
     });
-    out[lid] = { rows, balance: bal, kulAaya, kulMila, kulDiye, waiting: wait[lid] || [] };
+    const wt = (wait[lid] || []).filter(w => ignoreSeason || inSeason(w.date));
+    out[lid] = { rows, balance: bal, kulAaya, kulMila, kulDiye, waiting: wt };
   });
   Object.keys(wait).forEach(lid => {
-    if(!out[lid]) out[lid] = { rows: [], balance: 0, kulAaya: 0, kulMila: 0, kulDiye: 0, waiting: wait[lid] };
+    if(!out[lid]) out[lid] = { rows: [], balance: 0, kulAaya: 0, kulMila: 0, kulDiye: 0, waiting: wait[lid].filter(w => ignoreSeason || inSeason(w.date)) };
   });
   return out;
 }
 
-function getLabourLedger(labourId){ return computeLedgers(labourId)[labourId] || EMPTY_LEDGER; }
+function getLabourLedger(labourId, ignoreSeason){ return computeLedgers(labourId, ignoreSeason)[labourId] || EMPTY_LEDGER; }
 function getLabourBalance(labourId){ return getLabourLedger(labourId).balance; }
 
 // Har Labour ke Credited Demand: kitne ka Comment bhara (Mila) aur kitne ka khaali (Pending)
@@ -888,7 +906,7 @@ function cancelLedgerEntryForm(){
   ledgerEntryMode = null;
   renderLedgerModal();
 }
-function saveLedgerEntry(){
+function saveLedgerEntry(force){
   if(!currentLedgerLabourId || !ledgerEntryMode) return;
   const rawAmt = $("ledgerEntryAmount").value.trim();
   const amt = rawAmt === "" ? 0 : calcEval(rawAmt);
@@ -896,6 +914,13 @@ function saveLedgerEntry(){
   const date = $("ledgerEntryDate").value || todayISO();
   const note = $("ledgerEntryNote").value;
   if(amt <= 0){ toast("Sahi Amount daalein", "error"); return; }
+  if(force !== true){
+    const w = ledgerWarnings(currentLedgerLabourId, ledgerEntryMode === "mile" ? "mile" : "adv", amt, date);
+    if(w.length){
+      showConfirm("⚠️ " + w.join("\n\n⚠️ ") + "\n\nPhir bhi Save karein?", () => saveLedgerEntry(true), "Ek baar dekh lein");
+      return;
+    }
+  }
   if(!addManualLedgerEntry(currentLedgerLabourId, ledgerEntryMode === "mile" ? "mile" : "adv", amt, note, date)) return;
   ledgerEntryMode = null; ledgerPrefill = "";
   renderLedgerModal();
@@ -1000,11 +1025,12 @@ function renderLedgerModal(){
     <div class="lg-form ${ledgerEntryMode === "mile" ? "mile" : "diye"}">
       <div class="lg-form-title">${ledgerEntryMode === "mile" ? escapeHtml(l.name) + " se mila" : escapeHtml(l.name) + " ko diya"}</div>
       <div class="row">
-        <div class="field grow"><label>Amount ₹ <small style="font-weight:500;color:var(--muted)">(hisaab bhi likh sakte ho: 2400-1400)</small></label><input type="text" class="exprIn" id="ledgerEntryAmount" inputmode="none" autocomplete="off" placeholder="0" value="${escapeHtml(ledgerPrefill)}" oninput="calcLive('ledgerEntryAmount','ledgerEntryAns')"><div class="live bad" id="ledgerEntryAns" style="text-align:right"></div></div>
+        <div class="field grow"><label>Amount ₹ <small style="font-weight:500;color:var(--muted)">(hisaab bhi likh sakte ho: 2400-1400)</small></label><input type="text" class="exprIn" id="ledgerEntryAmount" inputmode="none" autocomplete="off" placeholder="0" value="${escapeHtml(ledgerPrefill)}" oninput="calcLive('ledgerEntryAmount','ledgerEntryAns');ledgerWarnLive()"><div class="live bad" id="ledgerEntryAns" style="text-align:right"></div></div>
       </div>
       ${calcKeypadHtml("ledgerEntryAmount", "ledgerEntryAns")}
+      <div id="ledgerEntryWarn"></div>
       <div class="row">
-        <div class="field grow"><label>Date</label><input type="date" id="ledgerEntryDate" value="${todayISO()}"></div>
+        <div class="field grow"><label>Date</label><input type="date" id="ledgerEntryDate" value="${todayISO()}" onchange="ledgerWarnLive()"></div>
       </div>
       <div class="field"><label>Details (jaise: aadha diya)</label><input type="text" id="ledgerEntryNote" placeholder="Details likhein..."></div>
       <div class="row">
@@ -1053,6 +1079,7 @@ function renderLedgerModal(){
       <button class="btn btn-sm" style="background:#25D366;color:#fff" onclick="downloadLabourKhataPDF('${l.id}','share')">📲 WhatsApp</button>
       <button class="btn btn-gray btn-sm" onclick="toggleLedgerProfile()">${ledgerProfileOpen ? "🙈 Profile Chhupayein" : "👷 Profile History"}</button>
       <button class="btn btn-blue btn-sm" onclick="openLedgerCalc()">🧮 Calculator</button>
+      <button class="btn btn-green btn-sm" onclick="openKamai(currentLedgerLabourId)">📈 Kul Kamai</button>
     </div>
     ${ledgerProfileOpen ? ledgerProfileHtml(l.id) : ""}
     ${formHtml}${editHtml}
@@ -1785,7 +1812,7 @@ function labourProfileBlockPdfHtml(b){
         </tr></thead>
         <tbody>${b.ledgerRows.map(r => `<tr>
           <td style="border:1px solid #000;padding:4px;text-align:center">${fmtDate(r.date)}</td>
-          <td style="border:1px solid #000;padding:4px">${r.kind === "due" ? "Mate Share" : ""} ${r.comment ? escapeHtml(r.comment) : ""}</td>
+          <td style="border:1px solid #000;padding:4px">${r.kind === "due" && !r.synthetic ? "Mate Share" : ""} ${r.comment ? escapeHtml(r.comment) : ""}</td>
           <td style="border:1px solid #000;padding:4px;text-align:right">${r.kind === "mile" ? "" : r.amount.toFixed(2)}</td>
           <td style="border:1px solid #000;padding:4px;text-align:right">${r.kind === "mile" ? r.amount.toFixed(2) : ""}</td>
           <td style="border:1px solid #000;padding:4px;text-align:right">${r.balanceAfter.toFixed(2)}</td>
@@ -3749,7 +3776,7 @@ function getReportRows(){
   DATA.acCredits.forEach(a => { acMap[a.date + "|" + a.labourId] = a; });
 
   const q = ($("reportSearch") ? $("reportSearch").value : "").trim().toLowerCase();
-  let demandList = date ? DATA.demands.filter(d => d.date === date) : DATA.demands.slice();
+  let demandList = reportDateFilter(DATA.demands.slice());
   if(q) demandList = demandList.filter(d => { const l = labMap[d.labourId] || {}; const nm = (String(l.name || "") + " " + String(l.jobcardNo || "")).toLowerCase(); return nm.includes(q) || String(l.aadhar || "").includes(q.replace(/\s+/g, "")); });
   demandList.sort((a, b) => b.date.localeCompare(a.date));
 
@@ -3795,7 +3822,7 @@ function generateReport(){
     return;
   }
   if(emptyBox) emptyBox.classList.add("hidden");
-  if(titleBox) titleBox.textContent = date ? `📊 Report — ${fmtDate(date)}` : "📊 Report — Sabhi Dates";
+  if(titleBox) { const lb = reportDateLabel(); titleBox.textContent = lb ? `📊 Report — ${lb}` : "📊 Report — Sabhi Dates"; }
 
   let totalPayment = 0, totalMate = 0, totalLabour = 0, creditedCount = 0, totalDiya = 0, totalBaaki = 0;
   const rowsHtml = rows.map((r, i) => {
@@ -3852,16 +3879,82 @@ function reportSelectedIds(){
   return new Set(Array.from(document.querySelectorAll(".rep-row-chk:checked")).map(c => c.value));
 }
 const REPORT_ROWS_PER_PAGE = 50;
+// Rows ko demand-date ke hisaab se group karke pages banata hai. Har date ki hari patti: Kul Demand + Kul Payment.
+function reportBuildPages(rows){
+  const order = [], map = {};
+  rows.forEach(r => { if(!map[r.dateISO]){ map[r.dateISO] = []; order.push(r.dateISO); } map[r.dateISO].push(r); });
+  const sums = g => ({ n: g.length, pay: g.reduce((t, r) => t + r.amtN, 0), lab: g.reduce((t, r) => t + r.labN, 0), mate: g.reduce((t, r) => t + r.mateN, 0), baaki: g.reduce((t, r) => t + r.baakiN, 0) });
+  const lines = []; let no = 0;
+  order.forEach(dt => {
+    lines.push({ t: "b", date: dt, sums: sums(map[dt]) });
+    map[dt].forEach(r => { no++; lines.push({ t: "r", r, no, date: dt }); });
+  });
+  const pages = []; let cur = [];
+  const cap = () => REPORT_ROWS_PER_PAGE - (pages.length === 0 ? 1 : 0); // pehle page par upar ka Kul patti ek line leti hai
+  const flush = () => { pages.push(cur); cur = []; };
+  lines.forEach(line => {
+    if(cur.length >= cap()){
+      flush();
+      if(line.t === "r") cur.push({ t: "b", date: line.date, sums: sums(map[line.date]), cont: true });
+    } else if(line.t === "b" && cur.length >= cap() - 1){ flush(); }
+    cur.push(line);
+  });
+  if(cur.length) pages.push(cur);
+  return { pages, total: sums(rows) };
+}
+function reportPrintDocHtml(items, dateLabel, pageNum, totalPages, total){
+  const m = n => (Math.round(n * 100) / 100).toLocaleString("en-IN");
+  const nw = "white-space:nowrap;width:1%";
+  const cell = "border:1px solid #000;padding:0 5px;height:19.4px;line-height:19px;text-align:center;overflow:hidden";
+  const hasCmt = items.some(x => x.t === "r" && x.r.comment);
+  const ncol = hasCmt ? 11 : 10;
+  const body = items.map(x => {
+    if(x.t === "b"){
+      const s = x.sums;
+      return `<tr><td colspan="${ncol}" style="${cell};background:#dff0e5;text-align:left;font-weight:700;height:20px">📅 ${fmtDate(x.date)}${x.cont ? " (jaari)" : ""} &nbsp;—&nbsp; Kul Demand: ${s.n} &nbsp;|&nbsp; Kul Payment: ₹${m(s.pay)} &nbsp;|&nbsp; Labour: ₹${m(s.lab)} &nbsp;|&nbsp; Mate: ₹${m(s.mate)}</td></tr>`;
+    }
+    const r = x.r;
+    return `<tr>
+      <td style="${cell};${nw}">${x.no}</td>
+      <td style="${cell};white-space:nowrap;text-align:left">${escapeHtml(r.name)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.jobcardNo)}</td>
+      <td style="${cell};white-space:nowrap;width:128px;letter-spacing:.3px">${escapeHtml(r.aadhar || "")}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.amount)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.labour || "")}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.mate)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.diya)}</td>
+      <td style="${cell};font-weight:700;${nw}">${escapeHtml(r.baaki)}</td>
+      <td style="${cell};${nw}">${escapeHtml(r.status)}</td>
+      ${hasCmt ? `<td style="${cell};white-space:nowrap;text-align:left;max-width:150px;text-overflow:ellipsis">${escapeHtml(r.comment)}</td>` : ""}
+    </tr>`;
+  }).join("");
+  const th = "border:1px solid #000;padding:0 5px;height:22px;background:#eee;text-align:center";
+  const strip = pageNum === 1 ? `<div style="display:flex;justify-content:space-between;gap:8px;background:#fff3c4;border:1px solid #000;padding:0 8px;height:20px;line-height:19px;font-size:11.5px;font-weight:700;margin-bottom:3px"><span>Kul Demand: ${total.n}</span><span>Kul Payment: ₹${m(total.pay)}</span><span>Labour: ₹${m(total.lab)}</span><span>Mate: ₹${m(total.mate)}</span><span>Baaki: ₹${m(total.baaki)}</span></div>` : "";
+  return `
+    <div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:11px 12px">
+      <div style="text-align:center;font-size:14px;font-weight:700;margin:0 0 4px">📊 Report${dateLabel ? " — " + dateLabel : " — Sabhi Dates"} <span style="font-weight:400;font-size:11px">· Labour Job Card System — ${fmtDate(todayISO())}${totalPages > 1 ? ` — Page ${pageNum}/${totalPages}` : ""}</span></div>
+      ${strip}
+      <table style="width:100%;border-collapse:collapse;font-size:11.5px">
+        <thead style="display:table-header-group"><tr>
+          <th style="${th};${nw}">#</th><th style="${th}">Name</th><th style="${th};${nw}">Jobcard</th><th style="${th};width:128px">Aadhaar</th>
+          <th style="${th};${nw}">Kul ₹</th><th style="${th};${nw}">Labour ₹</th><th style="${th};${nw}">Mate ₹</th><th style="${th};${nw}">Diya ₹</th><th style="${th};${nw}">Baaki ₹</th><th style="${th};${nw}">Status</th>
+          ${hasCmt ? `<th style="${th}">Comment</th>` : ""}
+        </tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+      <div style="text-align:right;font-size:10px;color:#444;margin-top:3px">Developed by Kurban Ali</div>
+    </div>`;
+}
 function printReport(){
-  // Print ab screen ki table se nahi, saaf khuli table se: har page par 50 entry, kam margin
+  // Print: har page par 50 line (tareekh ki patti + entry), kam margin, Aadhaar ke saath
   const rows = getReportRowsData();
   if(!rows.length){ toast("Pehle Report Generate karein", "error"); return; }
-  const date = $("reportDate") ? $("reportDate").value : "";
-  const pages = Math.ceil(rows.length / REPORT_ROWS_PER_PAGE);
+  const lb = reportDateLabel();
+  const { pages, total } = reportBuildPages(rows);
   let html = "";
-  for(let p = 0; p < pages; p++){
-    html += `<div style="${p < pages - 1 ? "page-break-after:always;" : ""}">` + reportPrintDocHtml(rows.slice(p * REPORT_ROWS_PER_PAGE, (p + 1) * REPORT_ROWS_PER_PAGE), date ? fmtDate(date) : "", p + 1, pages, p * REPORT_ROWS_PER_PAGE) + `</div>`;
-  }
+  pages.forEach((pg, i) => {
+    html += `<div style="${i < pages.length - 1 ? "page-break-after:always;" : ""}">` + reportPrintDocHtml(pg, lb, i + 1, pages.length, total) + `</div>`;
+  });
   const doc = document.createElement("div");
   doc.id = "reportPrintDoc";
   doc.innerHTML = html;
@@ -3881,6 +3974,12 @@ function printReport(){
 function getReportRowsData(){
   const selIds = reportSelectedIds();
   return getReportRows().filter(r => !selIds.size || (r.p && selIds.has(r.p.id))).map(r => ({
+    dateISO: r.d.date,
+    amtN: r.p ? (Number(r.p.amount) || 0) : 0,
+    labN: r.p ? (Number(r.p.amount) || 0) * 0.5 : 0,
+    mateN: r.p ? r.mate : 0,
+    diyaN: r.credited ? r.diya : 0,
+    baakiN: r.credited ? r.baaki : 0,
     name: r.l.name || "—",
     jobcardNo: r.l.jobcardNo || "—",
     aadhar: fmtAadhar(r.l.aadhar),
@@ -3900,51 +3999,6 @@ function getReportRowsData(){
   }));
 }
 
-function reportPrintDocHtml(pageRows, dateLabel, pageNum, totalPages, startIndex){
-  // v55: Din / Dar / Credit tareekh hataye — baaki kolum khule aur bade. Ek page = 50 entry.
-  const nw = "white-space:nowrap;width:1%";
-  const cell = "border:1px solid #000;padding:0 5px;height:19.4px;line-height:19px;text-align:center;overflow:hidden";
-  const hasCmt = pageRows.some(r => r.comment);
-  const rows = pageRows.map((r, i) => `
-    <tr>
-      <td style="${cell};${nw}">${startIndex + i + 1}</td>
-      <td style="${cell};white-space:nowrap;text-align:left">${escapeHtml(r.name)}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.jobcardNo)}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.aadhar || "")}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.demandDate || "")}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.amount)}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.labour || "")}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.mate)}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.diya)}</td>
-      <td style="${cell};font-weight:700;${nw}">${escapeHtml(r.baaki)}</td>
-      <td style="${cell};${nw}">${escapeHtml(r.status)}</td>
-      ${hasCmt ? `<td style="${cell};white-space:nowrap;text-align:left;max-width:150px;text-overflow:ellipsis">${escapeHtml(r.comment)}</td>` : ""}
-    </tr>`).join("");
-  const th = `border:1px solid #000;padding:0 5px;height:22px;background:#eee;text-align:center`;
-  return `
-    <div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:11px 12px">
-      <div style="text-align:center;font-size:14px;font-weight:700;margin:0 0 5px">📊 Report${dateLabel ? " — " + dateLabel : " — Sabhi Dates"} <span style="font-weight:400;font-size:11px">· Labour Job Card System — ${fmtDate(todayISO())}${totalPages > 1 ? ` — Page ${pageNum}/${totalPages}` : ""}</span></div>
-      <table style="width:100%;border-collapse:collapse;font-size:11.5px">
-        <thead style="display:table-header-group"><tr>
-          <th style="${th};${nw}">#</th>
-          <th style="${th}">Name</th>
-          <th style="${th};${nw}">Jobcard</th>
-          <th style="${th};${nw}">Aadhaar</th>
-          <th style="${th};${nw}">Demand</th>
-          <th style="${th};${nw}">Kul ₹</th>
-          <th style="${th};${nw}">Labour ₹</th>
-          <th style="${th};${nw}">Mate ₹</th>
-          <th style="${th};${nw}">Diya ₹</th>
-          <th style="${th};${nw}">Baaki ₹</th>
-          <th style="${th};${nw}">Status</th>
-          ${hasCmt ? `<th style="${th}">Comment</th>` : ""}
-        </tr></thead>
-        <tbody>${rows}</tbody>
-      </table>
-      <div style="text-align:right;font-size:10px;color:#444;margin-top:3px">Developed by Kurban Ali</div>
-    </div>`;
-}
-
 async function downloadReportPDF(mode){
   mode = mode || "download";
   const rows = getReportRowsData();
@@ -3959,19 +4013,17 @@ async function downloadReportPDF(mode){
     const pageWidth = pdf.internal.pageSize.getWidth();
     const pageHeight = pdf.internal.pageSize.getHeight();
     const margin = 3; // kam se kam margin — poori page use ho
-    const ROWS_PER_PAGE = REPORT_ROWS_PER_PAGE; // ek portrait page = 50 entry
-    const chunks = [];
-    for(let i = 0; i < rows.length; i += ROWS_PER_PAGE) chunks.push(rows.slice(i, i + ROWS_PER_PAGE));
-
+        const built = reportBuildPages(rows);
+    const chunks = built.pages;
     const date = $("reportDate") ? $("reportDate").value : "";
-    const dateLabel = date ? fmtDate(date) : "";
+    const dateLabel = reportDateLabel();
 
     const container = document.createElement("div");
     container.style.cssText = "position:fixed;left:-10000px;top:0;width:760px;background:#fff";
     document.body.appendChild(container);
     try{
       for(let p = 0; p < chunks.length; p++){
-        container.innerHTML = reportPrintDocHtml(chunks[p], dateLabel, p + 1, chunks.length, p * ROWS_PER_PAGE);
+        container.innerHTML = reportPrintDocHtml(chunks[p], dateLabel, p + 1, chunks.length, built.total);
         await new Promise(r => setTimeout(r, 60));
         const canvas = await html2canvas(container.firstElementChild, { scale: 2, backgroundColor: "#ffffff", logging: false });
         if(!canvas || !canvas.width) throw new Error("blank canvas");
@@ -4744,7 +4796,7 @@ function calPick(iso){
 }
 function enhanceDates(){
   const proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
-  [["onePasteDate","all"],["demandDate","labour"],["reportDate","all"],["acDate","all"],["acCreditDate","none"],["demandFilterDate","all"]].forEach(([id, mode]) => {
+  [["onePasteDate","all"],["demandDate","labour"],["reportDate","all"],["reportDateFrom","all"],["reportDateTo","all"],["acDate","all"],["acCreditDate","none"],["demandFilterDate","all"]].forEach(([id, mode]) => {
     const el = $(id);
     if(!el || el.dataset.calOn) return;
     let iso = el.value || "";
@@ -5032,3 +5084,356 @@ function repScrollBy(dx, el){
   window.addEventListener("resize", () => { clearTimeout(window.__xr); window.__xr = setTimeout(xsRefreshAll, 150); });
   document.addEventListener("click", e => { if(e.target.closest && e.target.closest("[onclick*='Modal'],[onclick*='acTab'],[onclick*='labTab'],[onclick*='demTab']")) setTimeout(xsRefreshAll, 120); }, true);
 })();
+
+/* ================================================================
+   v56 — PIN ताला · Saal/Season · Kul Kamai · Chetavni · Mahine ka Hisaab · Report tareekh
+================================================================ */
+function dynModal(id, html, maxW){
+  let ov = $(id);
+  if(!ov){
+    ov = document.createElement("div");
+    ov.id = id; ov.className = "modal-overlay-lg hidden"; ov.style.zIndex = "8300";
+    ov.onclick = e => { if(e.target === ov) ov.classList.add("hidden"); };
+    document.body.appendChild(ov);
+  }
+  ov.innerHTML = `<div class="modal-lg" style="${maxW ? "max-width:" + maxW + "px" : ""}"><button class="close-x" onclick="document.getElementById('${id}').classList.add('hidden')">✖️</button>${html}</div>`;
+  ov.classList.remove("hidden");
+  return ov;
+}
+function closeDyn(id){ const o = $(id); if(o) o.classList.add("hidden"); }
+const lsGet = (k, d) => { try{ const v = localStorage.getItem(k); return v === null ? d : v; }catch(e){ return d; } };
+const lsSet = (k, v) => { try{ localStorage.setItem(k, v); }catch(e){} };
+
+/* ---------------- 🔒 PIN ताला ---------------- */
+let LOCK = (() => { try{ return JSON.parse(lsGet("nrega_lock", "{}")) || {}; }catch(e){ return {}; } })();
+// LOCK = { on, salt, hash, onLeave (default true), idleMin (default 5), bio (credential id) }
+function saveLock(){ lsSet("nrega_lock", JSON.stringify(LOCK)); }
+function b64e(buf){ let s = ""; new Uint8Array(buf).forEach(b => s += String.fromCharCode(b)); return btoa(s); }
+function b64d(str){ const s = atob(str), a = new Uint8Array(s.length); for(let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+async function pinHash(pin, saltB64){
+  const salt = saltB64 ? b64d(saltB64) : crypto.getRandomValues(new Uint8Array(16));
+  let h;
+  try{
+    const km = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+    h = b64e(await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" }, km, 256));
+  }catch(e){ h = btoa(pin + "|" + b64e(salt)); }
+  return { salt: b64e(salt), hash: h };
+}
+let lkPin = "", lkFails = 0, lkBlockUntil = 0, lkIdleT = null;
+function buildLockScreen(){
+  if($("lockScreen")) return;
+  const d = document.createElement("div");
+  d.id = "lockScreen"; d.style.display = "none";
+  d.innerHTML = `<div class="lk-box"><div style="font-size:34px">🔒</div><h3 style="margin:4px 0">PIN daalein</h3>
+    <div class="pinDots" id="lkDots"><i></i><i></i><i></i><i></i></div>
+    <div class="lk-msg" id="lkMsg"></div>
+    <div class="kp3" id="lkKp">${["1","2","3","4","5","6","7","8","9","⌫","0","👆"].map(k => `<button type="button" onclick="lkKey('${k}')">${k}</button>`).join("")}</div>
+    <button class="btn btn-gray btn-sm" style="width:100%;margin-top:8px" onclick="lkForgot()">PIN bhool gaye?</button></div>`;
+  document.body.appendChild(d);
+  document.addEventListener("keydown", e => {
+    if($("lockScreen").style.display === "none") return;
+    if(/^[0-9]$/.test(e.key)) lkKey(e.key); else if(e.key === "Backspace") lkKey("⌫");
+  });
+}
+function lkDraw(){ const ds = $("lkDots").children; for(let i = 0; i < 4; i++) ds[i].className = i < lkPin.length ? "on" : ""; }
+function showLockScreen(){
+  if(!LOCK.on) return;
+  buildLockScreen(); lkPin = ""; lkDraw(); $("lkMsg").textContent = "";
+  $("lockScreen").style.display = "flex";
+  document.body.classList.add("is-locked");
+  if(LOCK.bio) setTimeout(lkBioUnlock, 250);
+}
+function hideLockScreen(){ const l = $("lockScreen"); if(l) l.style.display = "none"; document.body.classList.remove("is-locked"); lkFails = 0; armIdleLock(); }
+async function lkKey(k){
+  if(k === "👆"){ lkBioUnlock(); return; }
+  if(Date.now() < lkBlockUntil){ $("lkMsg").textContent = "Bahut galat PIN — " + Math.ceil((lkBlockUntil - Date.now()) / 1000) + " second ruko"; return; }
+  if(k === "⌫") lkPin = lkPin.slice(0, -1); else if(lkPin.length < 4) lkPin += k;
+  lkDraw();
+  if(lkPin.length === 4){
+    const r = await pinHash(lkPin, LOCK.salt);
+    if(r.hash === LOCK.hash){ hideLockScreen(); }
+    else{
+      lkFails++; lkPin = ""; lkDraw();
+      if(lkFails >= 5){ lkBlockUntil = Date.now() + 30000; lkFails = 0; $("lkMsg").textContent = "5 baar galat — 30 second ruko"; }
+      else $("lkMsg").textContent = "Galat PIN";
+    }
+  }
+}
+function lkForgot(){
+  showConfirm("PIN bhool gaye? Logout karke Google / Email se dobara Login karna hoga. PIN hat jayega, data nahi jayega. Logout karein?", () => {
+    LOCK = {}; saveLock(); hideLockScreen();
+    try{ firebase.auth().signOut(); }catch(e){}
+  }, "PIN bhool gaye");
+}
+async function lkBioUnlock(){
+  if(!LOCK.bio || !window.PublicKeyCredential) return;
+  try{
+    await navigator.credentials.get({ publicKey: { challenge: crypto.getRandomValues(new Uint8Array(32)), allowCredentials: [{ id: b64d(LOCK.bio), type: "public-key" }], userVerification: "required", timeout: 60000 } });
+    hideLockScreen();
+  }catch(e){ /* PIN se kholo */ }
+}
+async function lkBioEnable(){
+  try{
+    const cred = await navigator.credentials.create({ publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)), rp: { name: "Labour Job Card" },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "owner", displayName: "Owner" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" }, timeout: 60000 } });
+    LOCK.bio = b64e(cred.rawId); saveLock(); toast("Fingerprint / Face chalu ho gaya ✅"); openLockSettings();
+  }catch(e){ toast("Fingerprint / Face chalu nahi hua — PIN hi chalega", "error"); }
+}
+function armIdleLock(){
+  clearTimeout(lkIdleT);
+  const m = Number(LOCK.idleMin === undefined ? 5 : LOCK.idleMin);
+  if(!LOCK.on || !m) return;
+  lkIdleT = setTimeout(showLockScreen, m * 60000);
+}
+function openLockSettings(){
+  const bioOk = !!window.PublicKeyCredential;
+  dynModal("lockSetOverlay", `<h3 style="margin:0 0 8px;color:var(--green)">🔒 App ताला</h3>
+    <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px">PIN lagane par app kholte hi aur app se bahar jaate hi ताला lag jayega — Aadhaar aur hisaab surakshit.</p>
+    ${LOCK.on ? `
+      <label class="chip-chk"><input type="checkbox" ${LOCK.onLeave !== false ? "checked" : ""} onchange="LOCK.onLeave=this.checked;saveLock()"> App se bahar jaate hi ताला</label>
+      <div class="field" style="margin-top:8px"><label>Chhodne par apne-aap ताला</label><select onchange="LOCK.idleMin=Number(this.value);saveLock();armIdleLock()">
+        ${[[1,"1 minute baad"],[5,"5 minute baad"],[15,"15 minute baad"],[0,"Kabhi nahi"]].map(o => `<option value="${o[0]}" ${(LOCK.idleMin === undefined ? 5 : LOCK.idleMin) === o[0] ? "selected" : ""}>${o[1]}</option>`).join("")}</select></div>
+      ${bioOk ? `<div class="row mt">${LOCK.bio ? `<span class="badge credited">👆 Fingerprint/Face chalu</span><button class="btn btn-gray btn-sm" onclick="LOCK.bio='';saveLock();openLockSettings()">Band karein</button>` : `<button class="btn btn-blue btn-sm" onclick="lkBioEnable()">👆 Fingerprint / Face chalu karein</button>`}</div>` : ""}
+      <div class="row mt"><button class="btn btn-green btn-sm" onclick="showLockScreen();closeDyn('lockSetOverlay')">🔒 Abhi ताला lagao</button><button class="btn btn-red btn-sm" onclick="lkOff()">PIN hatao</button></div>
+      <hr style="margin:12px 0;border:none;border-top:1px solid var(--border)"><div style="font-weight:700;margin-bottom:6px">PIN badlein</div>` : `<div style="font-weight:700;margin-bottom:6px">Naya PIN (4 ank)</div>`}
+    <div class="row"><input type="password" id="lkNew1" class="grow" inputmode="numeric" maxlength="4" placeholder="Naya PIN"><input type="password" id="lkNew2" class="grow" inputmode="numeric" maxlength="4" placeholder="Dobara likhein"></div>
+    <button class="btn btn-green btn-sm mt" onclick="lkSetPin()">${LOCK.on ? "PIN badlein" : "PIN lagayein"}</button>`, 420);
+}
+async function lkSetPin(){
+  const a = $("lkNew1").value.trim(), b = $("lkNew2").value.trim();
+  if(!/^\d{4}$/.test(a)){ toast("PIN poore 4 ank ka hona chahiye", "error"); return; }
+  if(a !== b){ toast("Dono PIN alag hain", "error"); return; }
+  const r = await pinHash(a);
+  LOCK.on = true; LOCK.salt = r.salt; LOCK.hash = r.hash;
+  if(LOCK.onLeave === undefined) LOCK.onLeave = true;
+  saveLock(); armIdleLock(); toast("PIN lag gaya ✅"); openLockSettings();
+}
+function lkOff(){ showConfirm("PIN hata dein? Phir app bina ताला ke khulega.", () => { LOCK = {}; saveLock(); clearTimeout(lkIdleT); openLockSettings(); }); }
+// Boot: app khulte hi ताला; app se bahar jate hi ताला
+(function(){
+  const go = () => { buildLockScreen(); if(LOCK.on) showLockScreen(); armIdleLock(); };
+  if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", go); else go();
+  document.addEventListener("visibilitychange", () => { if(document.hidden && LOCK.on && LOCK.onLeave !== false) showLockScreen(); });
+  ["pointerdown", "keydown", "touchstart"].forEach(ev => document.addEventListener(ev, () => { if(LOCK.on && $("lockScreen") && $("lockScreen").style.display === "none") armIdleLock(); }, { passive: true }));
+})();
+
+/* ---------------- 📅 Saal / Season ---------------- */
+function curFYStart(){ const d = new Date(); return d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; }
+function seasonVal(){ return lsGet("nrega_season", "all"); }
+function seasonRange(){
+  const v = seasonVal(); if(v === "all") return null;
+  const y = Number(v); if(!y) return null;
+  return { s: y + "-04-01", e: (y + 1) + "-03-31" };
+}
+function seasonCarry(){ return lsGet("nrega_season_carry", "1") === "1"; }
+function seasonLabel(){ const v = seasonVal(); return v === "all" ? "Sabhi saal" : v + "-" + String(Number(v) + 1).slice(2); }
+function inSeason(iso){ const r = seasonRange(); return !r || (iso >= r.s && iso <= r.e); }
+function updateSeasonBtn(){ const e = $("seasonLbl"); if(e) e.textContent = seasonLabel(); }
+function seasonYears(){
+  const ys = new Set([curFYStart()]);
+  const f = iso => { if(!iso || iso.length < 7) return; const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7)); ys.add(m >= 4 ? y : y - 1); };
+  DATA.demands.forEach(d => f(d.date)); DATA.payments.forEach(p => f(p.date)); toArray(DATA.ledger).forEach(e => f(e.date));
+  return Array.from(ys).sort((a, b) => b - a);
+}
+function openSeason(){
+  const cur = seasonVal();
+  dynModal("seasonOverlay", `<h3 style="margin:0 0 6px;color:var(--green)">📅 Saal / Season chunein</h3>
+    <p style="font-size:12.5px;color:var(--muted);margin:0 0 8px">Saal April se March tak. Chuna hua saal Khata, Report, Kul Kamai aur Mahine ka Hisaab sab par lagta hai.</p>
+    <div class="seg">${seasonYears().map(y => `<button class="${cur === String(y) ? "on" : ""}" onclick="setSeason('${y}')">${y}-${String(y + 1).slice(2)}</button>`).join("")}<button class="${cur === "all" ? "on" : ""}" onclick="setSeason('all')">Sabhi saal</button></div>
+    <label class="chip-chk" style="margin-top:6px"><input type="checkbox" ${seasonCarry() ? "checked" : ""} onchange="lsSet('nrega_season_carry',this.checked?'1':'0');refreshAfterSeason()"> Pichhle saal ka Baaki is saal ki shuruaat me joDo</label>
+    <div class="warn ok">Naya saal shuru hone par purana hisaab mitta nahi — bas alag dikhta hai. Wapas "Sabhi saal" chunte hi sab dikh jata hai.</div>`, 440);
+}
+function setSeason(v){ lsSet("nrega_season", v); closeDyn("seasonOverlay"); refreshAfterSeason(); }
+function refreshAfterSeason(){
+  updateSeasonBtn();
+  try{ renderAll(); }catch(e){ console.warn(e); }
+}
+
+/* ---------------- 📈 Kul Kamai (ek Labour ka pura saal) ---------------- */
+const MONTHS_HI = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const ymLabel = ym => MONTHS_HI[Number(ym.slice(5, 7)) - 1] + " " + ym.slice(0, 4);
+function openKamai(labourId){
+  const l = DATA.labours.find(x => x.id === labourId); if(!l) return;
+  const lg = getLabourLedger(labourId);
+  const M = {};
+  const slot = ym => (M[ym] = M[ym] || { pay: 0, aaya: 0, diya: 0, mila: 0, bal: null });
+  DATA.payments.forEach(p => { if(p.labourId === labourId && inSeason(p.date)) slot(p.date.slice(0, 7)).pay += Number(p.amount) || 0; });
+  let opening = 0;
+  lg.rows.forEach(r => {
+    if(r.synthetic){ opening = r.kind === "due" ? r.amount : -r.amount; return; }
+    const s = slot(String(r.date).slice(0, 7));
+    if(r.kind === "due") s.aaya += r.amount; else if(r.kind === "mile") s.mila += r.amount; else s.diya += r.amount;
+    s.bal = r.balanceAfter;
+  });
+  const keys = Object.keys(M).sort();
+  let last = opening; keys.forEach(k => { if(M[k].bal === null) M[k].bal = last; last = M[k].bal; });
+  const T = keys.reduce((t, k) => ({ pay: t.pay + M[k].pay, aaya: t.aaya + M[k].aaya, diya: t.diya + M[k].diya, mila: t.mila + M[k].mila }), { pay: 0, aaya: 0, diya: 0, mila: 0 });
+  const m = n => "₹" + (Math.round(n * 100) / 100).toLocaleString("en-IN");
+  dynModal("kamaiOverlay", `<h3 style="margin:0 0 2px;color:var(--green)">📈 ${escapeHtml(l.name)} — Kul Kamai</h3>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px">${l.jobcardNo ? escapeHtml(l.jobcardNo) + " · " : ""}Saal: <b>${seasonLabel()}</b></div>
+    <div class="summary-grid" style="margin-bottom:10px">
+      <div class="sum-card"><div class="v">${m(T.pay)}</div><div class="l">Kul Payment (Sarkar se)</div></div>
+      <div class="sum-card"><div class="v" style="color:#146c33">${m(T.aaya)}</div><div class="l">Mate Share (Credit hua)</div></div>
+      <div class="sum-card"><div class="v" style="color:#c0392b">${m(T.mila)}</div><div class="l">Kul Mila</div></div>
+    </div>
+    <div style="overflow:auto"><table class="tbl2"><thead><tr><th class="l">Mahina</th><th>Payment</th><th>Mate Share</th><th>Diya</th><th>Mila</th><th>Baaki</th></tr></thead><tbody>
+    ${opening ? `<tr><td class="l" colspan="5">Pichhle saal se ${opening > 0 ? "baaki" : "(Labour ko dena)"}</td><td><b>${m(opening)}</b></td></tr>` : ""}
+    ${keys.length ? keys.map(k => `<tr><td class="l">${ymLabel(k)}</td><td>${m(M[k].pay)}</td><td>${m(M[k].aaya)}</td><td>${m(M[k].diya)}</td><td>${m(M[k].mila)}</td><td><b style="color:${M[k].bal >= 0 ? "#146c33" : "#c0392b"}">${M[k].bal < 0 ? "−" : ""}${m(Math.abs(M[k].bal))}</b></td></tr>`).join("") : `<tr><td colspan="6" class="empty">Is saal koi entry nahi</td></tr>`}
+    </tbody><tfoot><tr><td class="l">Poora saal</td><td>${m(T.pay)}</td><td>${m(T.aaya)}</td><td>${m(T.diya)}</td><td>${m(T.mila)}</td><td>${m(lg.balance)}</td></tr></tfoot></table></div>`, 560);
+}
+
+/* ---------------- 📅 Mahine ka Hisaab (sab Labour ek page par) ---------------- */
+function monthList(){
+  const s = new Set(); const all = computeLedgers(undefined, true);
+  Object.keys(all).forEach(lid => all[lid].rows.forEach(r => { if(r.date) s.add(String(r.date).slice(0, 7)); }));
+  const t = todayISO().slice(0, 7); s.add(t);
+  return Array.from(s).sort().reverse();
+}
+function computeMonthReport(ym){
+  const all = computeLedgers(undefined, true), out = [];
+  const start = ym + "-01", end = ym + "-31";
+  DATA.labours.forEach(l => {
+    const rows = (all[l.id] || { rows: [] }).rows;
+    let op = 0, A = 0, D = 0, M = 0;
+    rows.forEach(r => {
+      const sg = r.kind === "mile" ? -r.amount : r.amount;
+      if(String(r.date) < start) op += sg;
+      else if(String(r.date) <= end){ if(r.kind === "due") A += r.amount; else if(r.kind === "mile") M += r.amount; else D += r.amount; }
+    });
+    op = round2(op);
+    if(!op && !A && !D && !M) return;
+    out.push({ l, op, A: round2(A), D: round2(D), M: round2(M), cl: round2(op + A + D - M) });
+  });
+  out.sort((a, b) => a.l.name.localeCompare(b.l.name));
+  return out;
+}
+let monthSel = "";
+function openMonth(){
+  const ml = monthList(); if(!monthSel || !ml.includes(monthSel)) monthSel = ml[0];
+  const rows = computeMonthReport(monthSel);
+  const T = rows.reduce((t, r) => ({ op: t.op + r.op, A: t.A + r.A, D: t.D + r.D, M: t.M + r.M, cl: t.cl + r.cl }), { op: 0, A: 0, D: 0, M: 0, cl: 0 });
+  const m = n => (n < 0 ? "−" : "") + "₹" + Math.abs(round2(n)).toLocaleString("en-IN");
+  dynModal("monthOverlay", `<h3 style="margin:0 0 6px;color:var(--green)">📅 Mahine ka Hisaab</h3>
+    <div class="row"><div class="field grow"><label>Mahina</label><select onchange="monthSel=this.value;openMonth()">${ml.map(x => `<option value="${x}" ${x === monthSel ? "selected" : ""}>${ymLabel(x)}</option>`).join("")}</select></div>
+    <button class="btn btn-orange btn-sm" style="align-self:flex-end" onclick="downloadMonthPDF('download')">📄 PDF</button><button class="btn btn-sm" style="align-self:flex-end;background:#25D366;color:#fff" onclick="downloadMonthPDF('share')">📲</button></div>
+    <p style="font-size:12px;color:var(--muted);margin:6px 0">Har Labour ki ek pankti. Purana Baaki + is mahine ka Baaki aaya + Diya − Mila = ab ka Baaki. (Saal ka chunav yahan nahi lagta, hamesha poora hisaab.)</p>
+    <div style="overflow:auto"><table class="tbl2"><thead><tr><th class="l">Labour</th><th>Purana Baaki</th><th>Baaki aaya</th><th>Diya</th><th>Mila</th><th>Ab ka Baaki</th></tr></thead><tbody>
+    ${rows.length ? rows.map(r => `<tr><td class="l">${escapeHtml(r.l.name)}</td><td>${m(r.op)}</td><td>${m(r.A)}</td><td>${m(r.D)}</td><td>${m(r.M)}</td><td><b style="color:${r.cl >= 0 ? "#146c33" : "#c0392b"}">${m(r.cl)}</b></td></tr>`).join("") : `<tr><td colspan="6" class="empty">Is mahine koi hisaab nahi</td></tr>`}
+    </tbody><tfoot><tr><td class="l">Kul</td><td>${m(T.op)}</td><td>${m(T.A)}</td><td>${m(T.D)}</td><td>${m(T.M)}</td><td>${m(T.cl)}</td></tr></tfoot></table></div>`, 640);
+}
+function monthPageHtml(rows, T, ym, pageNo, pages, startNo){
+  const c = "border:1px solid #000;padding:0 6px;height:21px;line-height:20px;text-align:right;white-space:nowrap";
+  const m = n => (n < 0 ? "-" : "") + (Math.round(Math.abs(n) * 100) / 100).toLocaleString("en-IN");
+  const th = "border:1px solid #000;padding:0 6px;height:23px;background:#eee";
+  return `<div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:12px 14px">
+    <div style="text-align:center;font-size:15px;font-weight:700;margin-bottom:6px">📅 Mahine ka Hisaab — ${ymLabel(ym)} <span style="font-weight:400;font-size:11px">· ${fmtDate(todayISO())}${pages > 1 ? " · Page " + pageNo + "/" + pages : ""}</span></div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="${th}">#</th><th style="${th};text-align:left">Labour</th><th style="${th}">Purana Baaki</th><th style="${th}">Baaki aaya</th><th style="${th}">Diya</th><th style="${th}">Mila</th><th style="${th}">Ab ka Baaki</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr><td style="${c};text-align:center">${startNo + i + 1}</td><td style="${c};text-align:left">${escapeHtml(r.l.name)}</td><td style="${c}">${m(r.op)}</td><td style="${c}">${m(r.A)}</td><td style="${c}">${m(r.D)}</td><td style="${c}">${m(r.M)}</td><td style="${c};font-weight:700">${m(r.cl)}</td></tr>`).join("")}
+    ${pageNo === pages ? `<tr style="background:#fff3c4;font-weight:700"><td style="${c}" colspan="2">Kul</td><td style="${c}">${m(T.op)}</td><td style="${c}">${m(T.A)}</td><td style="${c}">${m(T.D)}</td><td style="${c}">${m(T.M)}</td><td style="${c}">${m(T.cl)}</td></tr>` : ""}
+    </tbody></table><div style="text-align:right;font-size:10px;color:#444;margin-top:4px">Developed by Kurban Ali</div></div>`;
+}
+async function downloadMonthPDF(mode){
+  const rows = computeMonthReport(monthSel);
+  if(!rows.length){ toast("Is mahine koi hisaab nahi", "error"); return; }
+  if(typeof window.jspdf === "undefined" || typeof html2canvas === "undefined"){ toast("PDF library load nahi hui — Internet check karein", "error"); return; }
+  toast("PDF taiyar ho raha hai...", "info");
+  const T = rows.reduce((t, r) => ({ op: t.op + r.op, A: t.A + r.A, D: t.D + r.D, M: t.M + r.M, cl: t.cl + r.cl }), { op: 0, A: 0, D: 0, M: 0, cl: 0 });
+  const PER = 40, pages = Math.ceil(rows.length / PER);
+  try{
+    const { jsPDF } = window.jspdf; const pdf = new jsPDF("p", "mm", "a4");
+    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight(), mg = 4;
+    const box = document.createElement("div"); box.style.cssText = "position:fixed;left:-10000px;top:0;width:760px;background:#fff"; document.body.appendChild(box);
+    try{
+      for(let p = 0; p < pages; p++){
+        box.innerHTML = monthPageHtml(rows.slice(p * PER, (p + 1) * PER), T, monthSel, p + 1, pages, p * PER);
+        await new Promise(r => setTimeout(r, 50));
+        const cv = await html2canvas(box.firstElementChild, { scale: 2, backgroundColor: "#ffffff", logging: false });
+        let w = pw - mg * 2, h = cv.height * w / cv.width; const mx = ph - mg * 2;
+        if(h > mx){ h = mx; w = cv.width * h / cv.height; }
+        if(p > 0) pdf.addPage();
+        pdf.addImage(cv.toDataURL("image/png", 1.0), "PNG", mg, mg, w, h);
+      }
+    } finally { document.body.removeChild(box); }
+    await finalizePdf(pdf, `Mahine_ka_Hisaab_${monthSel}.pdf`, mode);
+    if(mode !== "share") toast("PDF Download ho gaya");
+  }catch(err){ console.error(err); toast("PDF banane me dikkat hui, dobara try karein", "error"); }
+}
+
+/* ---------------- ⚠️ Chetavni ---------------- */
+function labAadharCheck(){
+  const el = $("labAadhar"), box = $("labAadharWarn"); if(!el || !box) return;
+  const a = el.value.replace(/\D/g, "");
+  if(!a){ box.innerHTML = ""; return; }
+  const dup = DATA.labours.find(l => l.aadhar === a && l.id !== editingLabourId);
+  if(a.length < 12) box.innerHTML = `<div class="warn org">⚠️ Aadhaar 12 ank ka hota hai — abhi ${a.length} ank hain.</div>`;
+  else if(dup) box.innerHTML = `<div class="warn red">⛔ Yeh Aadhaar pehle se <b>${escapeHtml(dup.name)}</b> (${escapeHtml(dup.jobcardNo || "")}) ke naam par hai — dobara nahi judega.</div>`;
+  else box.innerHTML = `<div class="warn ok">✅ Aadhaar naya hai</div>`;
+}
+// Diya/Mila ki entry par: ghalat lagne wali rakam ya dobara wahi entry — Save se pehle pooch lo
+function ledgerWarnings(labourId, type, amt, date){
+  const w = [];
+  const bal = getLabourLedger(labourId).balance;
+  if(type === "mile" && bal > 0 && amt > bal + 0.001) w.push("Baaki sirf ₹" + bal.toFixed(2) + " hai, aap ₹" + amt + " likh rahe ho — Save karne par Labour ko ₹" + (amt - bal).toFixed(2) + " dena ban jayega.");
+  if(type === "mile" && bal <= 0) w.push("Is Labour ka koi Baaki nahi hai" + (bal < 0 ? " (pehle se ₹" + (-bal).toFixed(2) + " Labour ko dena hai)" : "") + ", phir bhi Mila likh rahe ho.");
+  if(type === "adv" && amt >= 10000) w.push("₹" + amt + " bahut badi rakam hai — kahin ek shoonya zyada to nahi lag gaya?");
+  const dupe = toArray(DATA.ledger).find(e => e.labourId === labourId && e.type === (type === "mile" ? "mile" : "adv") && Number(e.amount) === amt && e.date === date);
+  if(dupe) w.push("Isi din, isi Labour ki, yahi rakam (₹" + amt + ") ki entry pehle se hai — kahin dobara to nahi likh di?");
+  return w;
+}
+function ledgerWarnLive(){
+  const box = $("ledgerEntryWarn"); if(!box || !currentLedgerLabourId) return;
+  const v = calcEval($("ledgerEntryAmount").value);
+  if(!v || v <= 0){ box.innerHTML = ""; return; }
+  const d = $("ledgerEntryDate") ? $("ledgerEntryDate").value : todayISO();
+  const w = ledgerWarnings(currentLedgerLabourId, ledgerEntryMode === "mile" ? "mile" : "adv", v, d || todayISO());
+  box.innerHTML = w.length ? w.map(x => `<div class="warn org">⚠️ ${escapeHtml(x)}</div>`).join("") : `<div class="warn ok">✅ Theek lag raha hai</div>`;
+}
+
+/* ---------------- 📊 Report: tareekh ke tareeke ---------------- */
+let repMode = "one"; const repPick = new Set();
+function setRepMode(m){
+  repMode = m;
+  document.querySelectorAll("#repModeSeg button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  ["one", "range", "pick"].forEach(k => { const e = $("repBox-" + k); if(e) e.classList.toggle("hidden", k !== m); });
+  if(m === "pick") renderRepPick();
+  generateReport();
+}
+function repDates(){
+  const c = {}; DATA.demands.forEach(d => { if(inSeason(d.date)) c[d.date] = (c[d.date] || 0) + 1; });
+  return Object.keys(c).sort().reverse().map(d => [d, c[d]]);
+}
+function renderRepPick(){
+  const box = $("repBox-pick"); if(!box) return;
+  const ds = repDates();
+  box.innerHTML = `<div class="row" style="margin-bottom:4px"><button class="btn btn-gray btn-sm" onclick="repPickAll(true)">Sab chunein</button><button class="btn btn-gray btn-sm" onclick="repPickAll(false)">Saaf</button><span style="font-size:12px;color:var(--muted)">${repPick.size} date chuni</span></div>` +
+    (ds.length ? ds.map(([d, n]) => `<span class="dchip ${repPick.has(d) ? "on" : ""}" onclick="repTog('${d}')">${repPick.has(d) ? "☑" : "☐"} ${fmtDate(d)} <small style="color:var(--muted)">(${n})</small></span>`).join("") : `<div class="empty">Koi Demand nahi</div>`);
+}
+function repTog(d){ repPick.has(d) ? repPick.delete(d) : repPick.add(d); renderRepPick(); generateReport(); }
+function repPickAll(on){ repPick.clear(); if(on) repDates().forEach(([d]) => repPick.add(d)); renderRepPick(); generateReport(); }
+function reportDateLabel(){
+  if(repMode === "range"){
+    const f = $("reportDateFrom") ? $("reportDateFrom").value : "", t = $("reportDateTo") ? $("reportDateTo").value : "";
+    if(f || t) return (f ? fmtDate(f) : "…") + " se " + (t ? fmtDate(t) : "…");
+    return "";
+  }
+  if(repMode === "pick") return repPick.size ? repPick.size + " tareekh" : "";
+  const d = $("reportDate") ? $("reportDate").value : "";
+  return d ? fmtDate(d) : "";
+}
+function reportDateFilter(list){
+  if(repMode === "range"){
+    const f = $("reportDateFrom") ? $("reportDateFrom").value : "", t = $("reportDateTo") ? $("reportDateTo").value : "";
+    list = list.filter(d => (!f || d.date >= f) && (!t || d.date <= t));
+  } else if(repMode === "pick"){
+    list = list.filter(d => repPick.has(d.date));
+  } else {
+    const date = $("reportDate") ? $("reportDate").value : "";
+    if(date) list = list.filter(d => d.date === date);
+  }
+  return list.filter(d => inSeason(d.date));
+}
+
+if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", updateSeasonBtn); else updateSeasonBtn();

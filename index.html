@@ -264,6 +264,19 @@ footer.app-footer{position:fixed;bottom:50px;left:0;right:0;background:rgba(255,
   #reportPrintArea button,#labourPrintArea button{display:none!important}
 }
 
+/* v56 */
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px}.seg button{border:1.5px solid var(--border);background:#fff;border-radius:999px;padding:7px 12px;font-weight:700;font-size:12.5px;cursor:pointer;font-family:inherit;color:#33463c}.seg button.on{background:var(--green);color:#fff;border-color:var(--green)}
+.dchip{display:inline-flex;align-items:center;gap:6px;border:1.5px solid var(--border);border-radius:10px;padding:6px 10px;margin:3px;font-size:12.5px;font-weight:600;cursor:pointer;background:#fff}.dchip.on{background:var(--green-light);border-color:var(--green-mid)}
+.warn{border-radius:10px;padding:9px 11px;font-size:12.5px;margin-top:8px;font-weight:600;line-height:1.5}
+.warn.red{background:#fdecea;color:#a5281b;border:1px solid #f1b5ae}.warn.org{background:#fff1dc;color:#8a4b00;border:1px solid #f0c98a}.warn.ok{background:#e6f5ec;color:#146c33;border:1px solid #b7dfc4}
+.tbl2{width:100%;border-collapse:collapse;font-size:13px}.tbl2 th,.tbl2 td{padding:7px 6px;border-bottom:1px solid #e4e9e6;text-align:center;white-space:nowrap}.tbl2 th{background:var(--green-light)}.tbl2 td.l,.tbl2 th.l{text-align:left}.tbl2 tfoot td{background:#fff3c4;font-weight:800;border-top:2px solid #333}
+#lockScreen{position:fixed;inset:0;background:linear-gradient(160deg,#0a3b24,#1a5c2e);z-index:99999;align-items:center;justify-content:center;padding:20px}
+#lockScreen .lk-box{background:#fff;border-radius:20px;padding:22px;width:100%;max-width:340px;text-align:center}
+.pinDots{display:flex;gap:14px;justify-content:center;margin:14px 0}.pinDots i{width:16px;height:16px;border-radius:50%;border:2px solid var(--green);display:block}.pinDots i.on{background:var(--green)}
+.kp3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}.kp3 button{padding:15px 0;font-size:21px;border:none;border-radius:12px;background:#eef2ef;cursor:pointer;font-weight:700;font-family:inherit;color:var(--text)}
+.lk-msg{min-height:18px;color:#a5281b;font-size:13px;font-weight:700}
+body.is-locked{overflow:hidden}
+@media print{#lockScreen{display:none!important}}
 /* v55: Khata calculator + kul patti */
 .lg-total{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:#fff3c4;border:1.5px solid #e0b93a;border-radius:12px;padding:8px;margin:10px 0 4px;text-align:center}
 .lg-total small{display:block;font-size:10.5px;color:#6b5a1a;font-weight:700}
@@ -565,6 +578,8 @@ main{padding-bottom:12px!important}
   <header class="app-header">
     <h1>🏗️ Labour Job Card System</h1>
     <div class="user-box">
+      <button class="btn btn-sm" id="seasonBtn" title="Saal / Season" style="background:#fff;color:var(--green-dark)" onclick="openSeason()">📅 <span id="seasonLbl">Sabhi saal</span> ▾</button>
+      <button class="hdr-ic" title="App ताला (PIN)" onclick="openLockSettings()">🔒</button>
       <button class="hdr-ic" title="Password Set / Update" onclick="openPwModal()">🔑</button>
       <button class="hdr-ic" title="Recycle Bin" onclick="openTrashModal()">🗑️</button>
       <span id="userDisplay">User</span>
@@ -595,6 +610,7 @@ main{padding-bottom:12px!important}
           <button class="btn btn-green btn-sm" onclick="openLabourModal(1)">➕ Labour Jodo</button>
           <button class="btn btn-blue btn-sm" onclick="downloadLabourCSV()">⬇️ Labour Download</button>
           <button class="btn btn-orange btn-sm" onclick="openDemandModal(1)">➕ Demand</button>
+          <button class="btn btn-blue btn-sm" onclick="openMonth()">📅 Mahine ka Hisaab</button>
         </div>
         <div class="row">
           <button class="btn btn-outline btn-sm" id="dashPendBtn" onclick="openACPending(null)">⏳ Credit baaki</button>
@@ -631,8 +647,14 @@ main{padding-bottom:12px!important}
     <div id="panel-report" class="panel">
       <div class="card no-print">
         <h3>📊</h3>
+        <div class="seg" id="repModeSeg"><button class="on" data-m="one" onclick="setRepMode('one')">Ek date / Sabhi</button><button data-m="range" onclick="setRepMode('range')">Se – Tak</button><button data-m="pick" onclick="setRepMode('pick')">Kuch dates chunein</button></div>
+        <div id="repBox-range" class="row hidden">
+          <div class="field grow"><label>Se (date)</label><input type="date" id="reportDateFrom" onchange="generateReport()"></div>
+          <div class="field grow"><label>Tak (date)</label><input type="date" id="reportDateTo" onchange="generateReport()"></div>
+        </div>
+        <div id="repBox-pick" class="hidden" style="margin-bottom:8px"></div>
         <div class="row">
-          <div class="field grow"><label>Date (khaali chhodo = Sabhi dates)</label><input type="date" id="reportDate"></div>
+          <div class="field grow" id="repBox-one"><label>Date (khaali chhodo = Sabhi dates)</label><input type="date" id="reportDate"></div>
           <div class="field grow"><label>🔍 Naam / Jobcard</label><input type="text" id="reportSearch" placeholder="naam likho" oninput="generateReport()"></div>
           <button class="btn btn-green" onclick="generateReport()">📊 Generate</button>
         </div>
@@ -788,7 +810,7 @@ main{padding-bottom:12px!important}
         <div class="grid3 mt">
           <div class="field"><label>Jobcard No.</label><input type="text" id="labJobcard" placeholder="RJ-05-001-001"></div>
           <div class="field"><label>Name</label><input type="text" id="labName" placeholder="Labour name"></div>
-          <div class="field"><label>Aadhar No. (optional, 12 digits)</label><input type="text" id="labAadhar" placeholder="123456789012 (khaali chhod sakte hain)" maxlength="12" inputmode="numeric"></div>
+          <div class="field"><label>Aadhar No. (optional, 12 digits)</label><input type="text" id="labAadhar" placeholder="123456789012 (khaali chhod sakte hain)" maxlength="12" inputmode="numeric" oninput="labAadharCheck()"><div id="labAadharWarn"></div></div>
         </div>
         <div class="row">
           <div class="field grow"><label>Status</label>
@@ -1136,7 +1158,7 @@ main{padding-bottom:12px!important}
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
 </script>
-<script src="app.js?v=55"></script>
+<script src="app.js?v=56"></script>
 <script>
 /* Agar app.js load hi na ho (404 / internet / purani cache) to Login button "dead" lagta hai —
    user ko saaf message dikhao ki asli problem kya hai */
