@@ -270,7 +270,7 @@ footer.app-footer{position:fixed;bottom:50px;left:0;right:0;background:rgba(255,
 .warn{border-radius:10px;padding:9px 11px;font-size:12.5px;margin-top:8px;font-weight:600;line-height:1.5}
 .warn.red{background:#fdecea;color:#a5281b;border:1px solid #f1b5ae}.warn.org{background:#fff1dc;color:#8a4b00;border:1px solid #f0c98a}.warn.ok{background:#e6f5ec;color:#146c33;border:1px solid #b7dfc4}
 .tbl2{width:100%;border-collapse:collapse;font-size:13px}.tbl2 th,.tbl2 td{padding:7px 6px;border-bottom:1px solid #e4e9e6;text-align:center;white-space:nowrap}.tbl2 th{background:var(--green-light)}.tbl2 td.l,.tbl2 th.l{text-align:left}.tbl2 tfoot td{background:#fff3c4;font-weight:800;border-top:2px solid #333}
-#lockScreen{position:fixed;inset:0;background:linear-gradient(160deg,#0a3b24,#1a5c2e);z-index:99999;align-items:center;justify-content:center;padding:20px}
+#lockScreen{position:fixed;inset:0;background:linear-gradient(160deg,#0a3b24,#1a5c2e);z-index:9500;align-items:center;justify-content:center;padding:20px}
 #lockScreen .lk-box{background:#fff;border-radius:20px;padding:22px;width:100%;max-width:340px;text-align:center}
 .pinDots{display:flex;gap:14px;justify-content:center;margin:14px 0}.pinDots i{width:16px;height:16px;border-radius:50%;border:2px solid var(--green);display:block}.pinDots i.on{background:var(--green)}
 .kp3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}.kp3 button{padding:15px 0;font-size:21px;border:none;border-radius:12px;background:#eef2ef;cursor:pointer;font-weight:700;font-family:inherit;color:var(--text)}
@@ -542,6 +542,7 @@ main{padding-bottom:12px!important}
         <input type="password" id="loginPassword" placeholder="Password">
       </div>
       <button class="btn btn-green btn-full" onclick="loginWithEmail()">🔐 Login</button>
+      <button class="btn btn-gray btn-sm btn-full" style="margin-top:8px" onclick="forgotPassword()">❓ Password bhool gaye?</button>
     </div>
 
     <!-- Register -->
@@ -1158,7 +1159,7 @@ main{padding-bottom:12px!important}
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
 </script>
-<script src="app.js?v=56"></script>
+<script src="app.js?v=57"></script>
 <script>
 /* Agar app.js load hi na ho (404 / internet / purani cache) to Login button "dead" lagta hai —
    user ko saaf message dikhao ki asli problem kya hai */

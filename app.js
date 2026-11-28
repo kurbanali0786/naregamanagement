@@ -303,6 +303,18 @@ $("regEmail").addEventListener("keydown", e => { if(e.key === "Enter") $("regPas
 $("regPassword").addEventListener("keydown", e => { if(e.key === "Enter") $("regPassword2").focus(); });
 $("regPassword2").addEventListener("keydown", e => { if(e.key === "Enter") registerWithEmail(); });
 
+// Login screen: Password bhool gaye -> Email par naya Password banane ka link
+function forgotPassword(){
+  const cur = ($("loginEmail") ? $("loginEmail").value : "").trim();
+  showPrompt("Apna Email likhein — Password badalne ka link usi par bhejenge", cur, v => {
+    const em = String(v || "").trim();
+    if(!/^\S+@\S+\.\S+$/.test(em)){ toast("Sahi Email likhein", "error"); return; }
+    firebase.auth().sendPasswordResetEmail(em)
+      .then(() => toast("Link bhej diya ✅ — Email dekhein (Spam / Promotions bhi)", "success"))
+      .catch(err => toast(friendlyAuthError(err), "error"));
+  }, "Password bhool gaye");
+}
+
 function logout(){
   showConfirm("Kya aap Logout karna chahte hain?", () => {
     firebase.auth().signOut();
@@ -359,6 +371,7 @@ firebase.auth().onAuthStateChanged(user => {
 
   if(user){
     currentUser = user;
+    try{ if(user.email) localStorage.setItem("nrega_owner_email", user.email.toLowerCase()); }catch(e){}
     $("authScreen").classList.add("hidden");
     $("appScreen").classList.remove("hidden");
     $("userDisplay").textContent = "👤 " + (user.email || user.displayName || "User");
@@ -5124,11 +5137,18 @@ function buildLockScreen(){
   if($("lockScreen")) return;
   const d = document.createElement("div");
   d.id = "lockScreen"; d.style.display = "none";
-  d.innerHTML = `<div class="lk-box"><div style="font-size:34px">🔒</div><h3 style="margin:4px 0">PIN daalein</h3>
+  d.innerHTML = `<div class="lk-box"><div style="font-size:34px">🔒</div>
+    <div id="lkMain"><h3 style="margin:4px 0">PIN daalein</h3>
     <div class="pinDots" id="lkDots"><i></i><i></i><i></i><i></i></div>
     <div class="lk-msg" id="lkMsg"></div>
     <div class="kp3" id="lkKp">${["1","2","3","4","5","6","7","8","9","⌫","0","👆"].map(k => `<button type="button" onclick="lkKey('${k}')">${k}</button>`).join("")}</div>
-    <button class="btn btn-gray btn-sm" style="width:100%;margin-top:8px" onclick="lkForgot()">PIN bhool gaye?</button></div>`;
+    <button class="btn btn-gray btn-sm" style="width:100%;margin-top:8px" onclick="lkForgot()">PIN bhool gaye?</button></div>
+    <div id="lkForgotBox" style="display:none"><h3 style="margin:4px 0 8px">PIN bhool gaye?</h3>
+      <p id="lkOwner" style="font-size:13px;color:var(--muted);margin:0 0 10px"></p>
+      <button class="btn btn-green btn-sm" id="lkSendBtn" style="width:100%" onclick="lkSendLink()">📧 Email par link bhejo</button>
+      <div class="lk-msg" id="lkFMsg" style="color:#146c33;margin:8px 0"></div>
+      <button class="btn btn-red btn-sm" style="width:100%" onclick="lkLogoutReset()">Logout karke dobara Login</button>
+      <button class="btn btn-gray btn-sm" style="width:100%;margin-top:8px" onclick="lkForgotBack()">← Wapas</button></div></div>`;
   document.body.appendChild(d);
   document.addEventListener("keydown", e => {
     if($("lockScreen").style.display === "none") return;
@@ -5138,7 +5158,7 @@ function buildLockScreen(){
 function lkDraw(){ const ds = $("lkDots").children; for(let i = 0; i < 4; i++) ds[i].className = i < lkPin.length ? "on" : ""; }
 function showLockScreen(){
   if(!LOCK.on) return;
-  buildLockScreen(); lkPin = ""; lkDraw(); $("lkMsg").textContent = "";
+  buildLockScreen(); lkPin = ""; lkDraw(); $("lkMsg").textContent = ""; lkForgotBack();
   $("lockScreen").style.display = "flex";
   document.body.classList.add("is-locked");
   if(LOCK.bio) setTimeout(lkBioUnlock, 250);
@@ -5159,11 +5179,46 @@ async function lkKey(k){
     }
   }
 }
+function maskEmail(e){ const [u, d] = String(e).split("@"); return (u || "").slice(0, 2) + "•••@" + (d || ""); }
 function lkForgot(){
-  showConfirm("PIN bhool gaye? Logout karke Google / Email se dobara Login karna hoga. PIN hat jayega, data nahi jayega. Logout karein?", () => {
-    LOCK = {}; saveLock(); hideLockScreen();
-    try{ firebase.auth().signOut(); }catch(e){}
-  }, "PIN bhool gaye");
+  const owner = lsGet("nrega_owner_email", "");
+  $("lkMain").style.display = "none"; $("lkForgotBox").style.display = "block"; $("lkFMsg").textContent = "";
+  $("lkOwner").textContent = owner ? "Link is Email par jayega: " + maskEmail(owner) + ". Link dabate hi app khulega aur naya PIN laga sakoge (Logout nahi hoga)." : "Is phone par Email pata nahi. Logout karke Google / Email se dobara Login karein.";
+  $("lkSendBtn").style.display = owner ? "block" : "none";
+}
+function lkForgotBack(){ $("lkMain").style.display = "block"; $("lkForgotBox").style.display = "none"; }
+function lkSendLink(){
+  const owner = lsGet("nrega_owner_email", "");
+  if(!owner) return;
+  $("lkFMsg").style.color = "#146c33"; $("lkFMsg").textContent = "Bhej rahe hain...";
+  firebase.auth().sendSignInLinkToEmail(owner, { url: location.origin + location.pathname, handleCodeInApp: true })
+    .then(() => { $("lkFMsg").textContent = "✅ Link bhej diya. Email (Spam bhi) kholkar link dabayein."; })
+    .catch(err => { $("lkFMsg").style.color = "#a5281b"; $("lkFMsg").textContent = (err && err.code === "auth/operation-not-allowed") ? "Firebase me 'Email link' chalu nahi hai (Authentication → Sign-in method → Email/Password → Email link)." : friendlyAuthError(err); });
+}
+function lkLogoutReset(){
+  LOCK = {}; saveLock(); hideLockScreen(); lkForgotBack();
+  try{ firebase.auth().signOut(); }catch(e){}
+}
+// Email ke link se app khula: owner ka Email verify karke PIN hatao, phir naya PIN lagwao
+async function handlePinResetLink(){
+  try{
+    if(typeof firebase === "undefined") return;
+    const a = firebase.auth();
+    if(!a.isSignInWithEmailLink(location.href)) return;
+    const owner = lsGet("nrega_owner_email", "");
+    const clean = () => { try{ history.replaceState(null, "", location.pathname); }catch(e){} };
+    if(!owner){ clean(); toast("Is phone par pehle Login karein, phir PIN badlein", "error"); return; }
+    const r = await a.signInWithEmailLink(owner, location.href);
+    clean();
+    if(!r || !r.user || String(r.user.email || "").toLowerCase() !== owner){ toast("Email match nahi hua — PIN nahi hataya", "error"); return; }
+    LOCK = { on: false, onLeave: true, idleMin: 5 }; saveLock();
+    hideLockScreen();
+    toast("Email se pehchaan ho gayi ✅ — ab naya PIN lagayein", "success");
+    openLockSettings();
+  }catch(err){
+    try{ history.replaceState(null, "", location.pathname); }catch(e){}
+    toast("Link purana ya galat hai — dobara link bhejein", "error");
+  }
 }
 async function lkBioUnlock(){
   if(!LOCK.bio || !window.PublicKeyCredential) return;
@@ -5437,3 +5492,4 @@ function reportDateFilter(list){
 }
 
 if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", updateSeasonBtn); else updateSeasonBtn();
+if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", handlePinResetLink); else handlePinResetLink();
