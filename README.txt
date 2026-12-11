@@ -1,3 +1,6 @@
+v62
+ - Hajri table/PDF/Purani hajri me Inactive labour nahi aate (Active + Completed aate hain).
+
 v61
  - Hajri: ek Job card ke saal ke din 125 (pehle 100 tha) — "125 me baaki".
 

@@ -5555,7 +5555,7 @@ function hajriCompute(fy){
   DATA.demands.forEach(d => { const y = fyOfISO(d.date); if(y == null) return; if(fy !== "all" && String(y) !== String(fy)) return; newD[d.labourId] = (newD[d.labourId] || 0) + (Number(d.kulDin) || 0); });
   toArray(DATA.hajriOld).forEach(h => { if(fy !== "all" && String(h.fy) !== String(fy)) return; oldD[h.labourId] = (oldD[h.labourId] || 0) + (Number(h.days) || 0); });
   const groups = {};
-  DATA.labours.forEach(l => {
+  DATA.labours.filter(l => l.status !== "Inactive").forEach(l => {   // Inactive labour ki hajri nahi aati
     const key = String(l.jobcardNo || "").trim() || "—";
     (groups[key] = groups[key] || []).push({ l, n: newD[l.id] || 0, o: oldD[l.id] || 0, t: (newD[l.id] || 0) + (oldD[l.id] || 0) });
   });
