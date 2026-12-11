@@ -1,3 +1,14 @@
+v61
+ - Hajri: ek Job card ke saal ke din 125 (pehle 100 tha) — "125 me baaki".
+
+v60
+ - Report tab ke neeche naya card "📋 Hajri — Job card ke hisaab se" (🙈 Chhupao / 👁️ Dikhao button).
+ - Job card -> naam -> hajri, Kul hajri, 100 me baaki. Saal (April-March) ya Sabhi saal. PDF + WhatsApp.
+ - ✏️ Purani hajri bharo: app se pehle ki hajri saal-wise ek saath bharo (Payment/Baaki par asar nahi).
+
+v59 (fix)
+ - Login card aur popup laptop par bahut chaude ho gaye the (v58 ki galti) — pehle jaisi sahi chaudai wapas.
+
 v58
  - Do-device safety: ab save "merge" hota hai (naya jodha/edit/delete sirf apna hissa), dusre phone/laptop ka naya data nahi mitta.
  - Credit baaki aur Diya baaki alag: Khata list, Profile ledger, Mahine ka Hisaab (screen + PDF).

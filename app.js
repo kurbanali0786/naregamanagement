@@ -55,6 +55,7 @@ let DATA = {
   acCredits: [], // {id, date, labourId, status, diya}
   trash: [],     // {id, type: 'labour'|'demand'|'payment', data, cascade, deletedAt}
   formLists: [], // {id, note, date, ids[]} — Form 10/6 saved lists
+  hajriOld: [], // {id, labourId, fy, days} — purani hajri (app se pehle ki)
   ledger: []     // {id, labourId, date, type:'mile'|'diye', amount, comment, balanceAfter} — Labour Khata
 };
 
@@ -387,7 +388,7 @@ firebase.auth().onAuthStateChanged(user => {
     currentUser = null;
     $("authScreen").classList.remove("hidden");
     $("appScreen").classList.add("hidden");
-    DATA = { labours: [], demands: [], payments: [], acCredits: [], trash: [], ledger: [], formLists: [] };
+    DATA = { labours: [], demands: [], payments: [], acCredits: [], trash: [], ledger: [], formLists: [], hajriOld: [] };
   }
 });
 } else {
@@ -422,6 +423,7 @@ function initStorage(uid){
         trash: toArray(val && val.trash),
         ledger: toArray(val && val.ledger),
         formLists: toArray(val && val.formLists),
+        hajriOld: toArray(val && val.hajriOld),
         migMilaV45: !!(val && val.migMilaV45)
       };
       SYNC_BASE = JSON.parse(JSON.stringify(DATA));
@@ -450,11 +452,12 @@ function fallbackToLocalStorage(uid){
         trash: toArray(parsed.trash),
         ledger: toArray(parsed.ledger),
         formLists: toArray(parsed.formLists),
+        hajriOld: toArray(parsed.hajriOld),
         migMilaV45: !!parsed.migMilaV45
       };
     } catch(e){ console.warn("LocalStorage parse error", e); }
   } else {
-    DATA = { labours: [], demands: [], payments: [], acCredits: [], trash: [], ledger: [], formLists: [] };
+    DATA = { labours: [], demands: [], payments: [], acCredits: [], trash: [], ledger: [], formLists: [], hajriOld: [] };
   }
   renderAll();
   toast("Offline Mode — LocalStorage me save ho raha hai", "info");
@@ -462,7 +465,7 @@ function fallbackToLocalStorage(uid){
 
 /* ---- v58: Do-device safety — 3-way merge (server + base + local) ---- */
 let SYNC_BASE = null;
-const SYNC_KEYS = ["labours","demands","payments","acCredits","trash","ledger","formLists"];
+const SYNC_KEYS = ["labours","demands","payments","acCredits","trash","ledger","formLists","hajriOld"];
 function syncKey(it){ return (it && it.id != null) ? "id:"+it.id : "j:"+JSON.stringify(it); }
 function mergeArr(server, base, local){
   const S = toArray(server), B = toArray(base), L = toArray(local);
@@ -497,6 +500,7 @@ function persist(){
   DATA.trash = toArray(DATA.trash);
   DATA.ledger = toArray(DATA.ledger);
   DATA.formLists = toArray(DATA.formLists);
+  DATA.hajriOld = toArray(DATA.hajriOld);
 
   if(firebaseEnabled && dbRef){
     const localSnap = JSON.parse(JSON.stringify(DATA)), baseSnap = SYNC_BASE;
@@ -559,7 +563,7 @@ function splitBaaki(aaya, diye, mila){
   const cr = Math.max(0, aaya - mila), dy = diye - Math.max(0, mila - aaya);
   return { cred: round2(cr), diya: round2(dy) };
 }
-const EMPTY_LEDGER = { rows: [], credBaaki: 0, diyaBaaki: 0, balance: 0, kulAaya: 0, kulMila: 0, kulDiye: 0 };
+const EMPTY_LEDGER = { rows: [], waiting: [], credBaaki: 0, diyaBaaki: 0, balance: 0, kulAaya: 0, kulMila: 0, kulDiye: 0 };
 
 function round2(n){ return Math.round((Number(n) || 0) * 100) / 100; }
 
@@ -2155,6 +2159,7 @@ function importDataJSON(event){
           trash: toArray(parsed.trash),
           ledger: toArray(parsed.ledger),
           formLists: toArray(parsed.formLists),
+          hajriOld: toArray(parsed.hajriOld),
           migMilaV45: !!parsed.migMilaV45
         };
         persist();
@@ -3030,7 +3035,7 @@ function deleteSelectedLabours(){
 function clearAllLabours(){
   if(!DATA.labours.length){ toast("Labour List pehle se khaali hai", "info"); return; }
   showConfirm(`Pura Labour List (${DATA.labours.length} Labour) clear karna hai?`, () => {
-    DATA = { labours: [], demands: [], payments: [], acCredits: [], trash: [], formLists: [] };
+    DATA = { labours: [], demands: [], payments: [], acCredits: [], trash: [], formLists: [], hajriOld: [] };
     persist();
     renderAll();
     toast("Pura Labour List clear ho gaya");
@@ -5530,3 +5535,119 @@ function reportDateFilter(list){
 
 if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", updateSeasonBtn); else updateSeasonBtn();
 if(document.readyState === "loading") document.addEventListener("DOMContentLoaded", handlePinResetLink); else handlePinResetLink();
+
+
+/* =====================================================================
+   v60 — HAJRI (Job card ke hisaab se) + Purani hajri
+===================================================================== */
+const HAJRI_MAX = 125; // ek Job card ke ek saal ke din
+function hajriOpen(){ return lsGet("nrega_hajri_open", "1") === "1"; }
+function hajriToggle(){ lsSet("nrega_hajri_open", hajriOpen() ? "0" : "1"); hajriRender(); }
+let hajriFY = "";   // "" = chuna nahi, "all" = sabhi saal, ya "2025"
+function hajriYears(){
+  const ys = new Set(seasonYears());
+  toArray(DATA.hajriOld).forEach(h => ys.add(Number(h.fy)));
+  return Array.from(ys).filter(Boolean).sort((a, b) => b - a);
+}
+function fyOfISO(iso){ if(!iso || iso.length < 7) return null; const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7)); return m >= 4 ? y : y - 1; }
+function hajriCompute(fy){
+  const newD = {}, oldD = {};
+  DATA.demands.forEach(d => { const y = fyOfISO(d.date); if(y == null) return; if(fy !== "all" && String(y) !== String(fy)) return; newD[d.labourId] = (newD[d.labourId] || 0) + (Number(d.kulDin) || 0); });
+  toArray(DATA.hajriOld).forEach(h => { if(fy !== "all" && String(h.fy) !== String(fy)) return; oldD[h.labourId] = (oldD[h.labourId] || 0) + (Number(h.days) || 0); });
+  const groups = {};
+  DATA.labours.forEach(l => {
+    const key = String(l.jobcardNo || "").trim() || "—";
+    (groups[key] = groups[key] || []).push({ l, n: newD[l.id] || 0, o: oldD[l.id] || 0, t: (newD[l.id] || 0) + (oldD[l.id] || 0) });
+  });
+  const out = Object.keys(groups).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(k => {
+    const mem = groups[k].sort((a, b) => (a.l.name || "").localeCompare(b.l.name || ""));
+    return { jc: k, mem, n: mem.reduce((s, x) => s + x.n, 0), o: mem.reduce((s, x) => s + x.o, 0), t: mem.reduce((s, x) => s + x.t, 0) };
+  });
+  return out;
+}
+function hajriLabel(fy){ return fy === "all" ? "Sabhi saal" : fy + "-" + String(Number(fy) + 1).slice(2); }
+function hajriRender(){
+  const box = $("hajriBody"); if(!box) return;
+  const open = hajriOpen();
+  const btn = $("hajriToggleBtn"); if(btn) btn.textContent = open ? "🙈 Chhupao" : "👁️ Dikhao";
+  box.style.display = open ? "" : "none";
+  if(!open) return;
+  const ys = hajriYears(); if(!hajriFY) hajriFY = String(ys[0] || curFYStart());
+  const g = hajriCompute(hajriFY), e = hajriFY !== "all";
+  $("hajriYearSel").innerHTML = ys.map(y => `<option value="${y}" ${String(y) === hajriFY ? "selected" : ""}>${hajriLabel(String(y))}</option>`).join("") + `<option value="all" ${hajriFY === "all" ? "selected" : ""}>Sabhi saal</option>`;
+  const tot = g.reduce((s, x) => s + x.t, 0);
+  $("hajriTable").innerHTML = g.length ? `<table class="tbl2"><thead><tr><th class="l">Job card / Naam</th><th>App ki</th><th>Purani</th><th>Kul hajri</th>${e ? "<th>" + HAJRI_MAX + " me baaki</th>" : ""}</tr></thead><tbody>` +
+    g.map(x => `<tr style="background:#eef6f0;font-weight:700"><td class="l">🪪 ${escapeHtml(x.jc)}</td><td>${x.n}</td><td>${x.o}</td><td>${x.t}</td>${e ? `<td style="color:${x.t > HAJRI_MAX ? "#c0392b" : "#146c33"}">${HAJRI_MAX - x.t}</td>` : ""}</tr>` +
+      x.mem.map(m => `<tr><td class="l">&nbsp;&nbsp;${escapeHtml(m.l.name || "—")}</td><td>${m.n}</td><td>${m.o}</td><td><b>${m.t}</b></td>${e ? "<td></td>" : ""}</tr>`).join("")).join("") +
+    `</tbody><tfoot><tr><td class="l">Sab ki kul hajri</td><td></td><td></td><td>${tot}</td>${e ? "<td></td>" : ""}</tr></tfoot></table>` : `<div class="empty">Koi labour nahi</div>`;
+}
+function hajriSetYear(v){ hajriFY = v; hajriRender(); }
+function hajriPageHtml(lines, fy, pageNo, pages, tot){
+  const c = "border:1px solid #000;padding:0 6px;height:21px;line-height:20px;text-align:right;white-space:nowrap", e = fy !== "all";
+  const th = "border:1px solid #000;padding:0 6px;height:23px;background:#eee";
+  return `<div style="font-family:'Hind',Arial,sans-serif;color:#000;background:#fff;padding:12px 14px">
+    <div style="text-align:center;font-size:15px;font-weight:700;margin-bottom:6px">📋 Hajri Report (Job card ke hisaab se) — ${hajriLabel(fy)} <span style="font-weight:400;font-size:11px">· ${fmtDate(todayISO())}${pages > 1 ? " · Page " + pageNo + "/" + pages : ""}</span></div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr><th style="${th};text-align:left">Job card / Naam</th><th style="${th}">App ki</th><th style="${th}">Purani</th><th style="${th}">Kul hajri</th>${e ? `<th style="${th}">${HAJRI_MAX} me baaki</th>` : ""}</tr></thead><tbody>
+    ${lines.map(r => r.h
+      ? `<tr style="background:#e3f0e7;font-weight:700"><td style="${c};text-align:left">🪪 ${escapeHtml(r.jc)}</td><td style="${c}">${r.n}</td><td style="${c}">${r.o}</td><td style="${c}">${r.t}</td>${e ? `<td style="${c}">${HAJRI_MAX - r.t}</td>` : ""}</tr>`
+      : `<tr><td style="${c};text-align:left;padding-left:18px">${escapeHtml(r.name)}</td><td style="${c}">${r.n}</td><td style="${c}">${r.o}</td><td style="${c};font-weight:700">${r.t}</td>${e ? `<td style="${c}"></td>` : ""}</tr>`).join("")}
+    ${pageNo === pages ? `<tr style="background:#fff3c4;font-weight:700"><td style="${c};text-align:left">Sab ki kul hajri</td><td style="${c}"></td><td style="${c}"></td><td style="${c}">${tot}</td>${e ? `<td style="${c}"></td>` : ""}</tr>` : ""}
+    </tbody></table><div style="text-align:right;font-size:10px;color:#444;margin-top:4px">Developed by Kurban Ali</div></div>`;
+}
+async function hajriPDF(mode){
+  const g = hajriCompute(hajriFY);
+  if(!g.length){ toast("Koi labour nahi", "error"); return; }
+  if(typeof window.jspdf === "undefined" || typeof html2canvas === "undefined"){ toast("PDF library load nahi hui — Internet check karein", "error"); return; }
+  toast("PDF taiyar ho raha hai...", "info");
+  const lines = []; g.forEach(x => { lines.push({ h: 1, jc: x.jc, n: x.n, o: x.o, t: x.t }); x.mem.forEach(m => lines.push({ name: m.l.name || "—", n: m.n, o: m.o, t: m.t })); });
+  const tot = g.reduce((s, x) => s + x.t, 0), PER = 42, pages = Math.ceil(lines.length / PER);
+  try{
+    const { jsPDF } = window.jspdf; const pdf = new jsPDF("p", "mm", "a4");
+    const pw = pdf.internal.pageSize.getWidth(), ph = pdf.internal.pageSize.getHeight(), mg = 4;
+    const box = document.createElement("div"); box.style.cssText = "position:fixed;left:-10000px;top:0;width:760px;background:#fff"; document.body.appendChild(box);
+    try{
+      for(let p = 0; p < pages; p++){
+        box.innerHTML = hajriPageHtml(lines.slice(p * PER, (p + 1) * PER), hajriFY, p + 1, pages, tot);
+        await new Promise(r => setTimeout(r, 50));
+        const cv = await html2canvas(box.firstElementChild, { scale: 2, backgroundColor: "#ffffff", logging: false });
+        let w = pw - mg * 2, h = cv.height * w / cv.width; const mx = ph - mg * 2;
+        if(h > mx){ h = mx; w = cv.width * h / cv.height; }
+        if(p > 0) pdf.addPage();
+        pdf.addImage(cv.toDataURL("image/png", 1.0), "PNG", mg, mg, w, h);
+      }
+    } finally { document.body.removeChild(box); }
+    await finalizePdf(pdf, `Hajri_${hajriFY === "all" ? "Sabhi_saal" : hajriFY}.pdf`, mode);
+    if(mode !== "share") toast("PDF Download ho gaya");
+  }catch(err){ console.error(err); toast("PDF banane me dikkat hui, dobara try karein", "error"); }
+}
+/* ---- Purani hajri ek saath bharna ---- */
+let hoFY = "";
+function openHajriOld(){
+  const ys = hajriYears(), cur = curFYStart();
+  const all = new Set(ys); for(let y = cur; y >= cur - 8; y--) all.add(y);
+  const list = Array.from(all).sort((a, b) => b - a);
+  if(!hoFY || !list.includes(Number(hoFY))) hoFY = String(cur - 1);
+  hoDraw(list);
+}
+function hoDraw(list){
+  if(!list){ const cur = curFYStart(), s = new Set(hajriYears()); for(let y = cur; y >= cur - 8; y--) s.add(y); list = Array.from(s).sort((a, b) => b - a); }
+  const g = hajriCompute(hoFY);
+  const oldMap = {}; toArray(DATA.hajriOld).forEach(h => { if(String(h.fy) === hoFY) oldMap[h.labourId] = h.days; });
+  const newMap = {}; DATA.demands.forEach(d => { if(String(fyOfISO(d.date)) === hoFY) newMap[d.labourId] = (newMap[d.labourId] || 0) + (Number(d.kulDin) || 0); });
+  dynModal("hoOverlay", `<h3 style="margin:0 0 4px;color:var(--green)">✏️ Purani hajri bharo</h3>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 8px">App banne se pehle ki hajri (din). Saal chuno, sabke aage din likho, phir Save. Isse koi Payment / Baaki nahi banta — sirf hajri ginti me judti hai.</p>
+    <div class="field"><label>Saal</label><select onchange="hoFY=this.value;hoDraw()">${list.map(y => `<option value="${y}" ${String(y) === hoFY ? "selected" : ""}>${hajriLabel(String(y))}</option>`).join("")}</select></div>
+    <div style="overflow:auto;max-height:55vh"><table class="tbl2"><thead><tr><th class="l">Job card / Naam</th><th>App ki</th><th>Purani (din)</th></tr></thead><tbody>
+    ${g.map(x => `<tr style="background:#eef6f0;font-weight:700"><td class="l" colspan="3">🪪 ${escapeHtml(x.jc)}</td></tr>` + x.mem.map(m => `<tr><td class="l">&nbsp;&nbsp;${escapeHtml(m.l.name || "—")}</td><td>${newMap[m.l.id] || 0}</td><td><input type="number" inputmode="numeric" min="0" max="366" class="ho-in" data-id="${m.l.id}" value="${oldMap[m.l.id] != null ? oldMap[m.l.id] : ""}" style="width:78px;text-align:right;padding:6px"></td></tr>`).join("")).join("")}
+    </tbody></table></div>
+    <div class="row mt"><button class="btn btn-green grow" onclick="hoSave()">💾 Save</button><button class="btn btn-gray" onclick="closeDyn('hoOverlay')">Band</button></div>`, 520);
+}
+function hoSave(){
+  const ins = document.querySelectorAll("#hoOverlay .ho-in");
+  DATA.hajriOld = toArray(DATA.hajriOld).filter(h => String(h.fy) !== hoFY);
+  let n = 0;
+  ins.forEach(i => { const v = i.value.trim(); if(v === "") return; const days = Math.max(0, Math.min(366, Math.round(Number(v) || 0))); DATA.hajriOld.push({ id: "ho_" + i.dataset.id + "_" + hoFY, labourId: i.dataset.id, fy: Number(hoFY), days }); n++; });
+  persist(); hajriRender(); closeDyn("hoOverlay"); toast(n + " labour ki purani hajri save ho gayi");
+}
+const _renderAll_v60 = renderAll;
+renderAll = function(){ _renderAll_v60.apply(this, arguments); try{ hajriRender(); }catch(e){} };

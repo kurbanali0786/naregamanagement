@@ -522,7 +522,8 @@ main{padding-bottom:12px!important}
 html,body{max-width:100%;overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-y pinch-zoom}
 body{position:relative;width:100%}
 @supports (overflow:clip){html,body{overflow-x:clip}}
-main,header.app-header,.card,.modal,.modal-lg,.auth-card{max-width:100%;min-width:0}
+main,header.app-header,.card{min-width:0}
+.auth-card,.modal,.modal-lg{min-width:0}
 .modal,.modal-lg{overflow-x:hidden}
 .overlay,[id$=Overlay]{overflow-x:hidden;overscroll-behavior:contain;touch-action:pan-y}
 .table-wrap,.rep-scroll,.xs-scroll,nav.tabs,div[style*="overflow:auto"],div[style*="overflow-x:auto"]{touch-action:pan-x pan-y pinch-zoom;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;max-width:100%}
@@ -718,7 +719,17 @@ input[type=date],input[type=month],input[type=time]{min-width:0;width:100%;-webk
         </div>
         <div id="reportEmpty" class="empty">Report generate karne ke liye upar "Generate" dabayein.</div>
       </div>
+    <!-- v60: Hajri card (chhupa/dikha sakte hain) -->
+    <div class="card no-print" id="hajriCard">
+      <div class="row" style="align-items:center"><h3 class="grow" style="margin:0">📋 Hajri — Job card ke hisaab se</h3><button class="btn btn-gray btn-sm" id="hajriToggleBtn" onclick="hajriToggle()">🙈 Chhupao</button></div>
+      <div id="hajriBody">
+        <div class="row mt"><div class="field grow"><label>Saal (April–March)</label><select id="hajriYearSel" onchange="hajriSetYear(this.value)"></select></div>
+          <button class="btn btn-orange btn-sm" style="align-self:flex-end" onclick="hajriPDF('download')">📄 PDF</button><button class="btn btn-sm" style="align-self:flex-end;background:#25D366;color:#fff" onclick="hajriPDF('share')">📲</button></div>
+        <button class="btn btn-outline btn-sm mt" onclick="openHajriOld()">✏️ Purani hajri bharo (app se pehle ki)</button>
+        <div id="hajriTable" style="overflow:auto;margin-top:8px"></div>
+      </div>
     </div>
+  </div>
 
     <!-- ==== NREGA FORM 10 TAB ==== -->
     <div id="panel-nrega" class="panel">
@@ -1173,7 +1184,7 @@ input[type=date],input[type=month],input[type=time]{min-width:0;width:100%;-webk
     pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
   }
 </script>
-<script src="app.js?v=58"></script>
+<script src="app.js?v=61"></script>
 <script>
 /* Agar app.js load hi na ho (404 / internet / purani cache) to Login button "dead" lagta hai —
    user ko saaf message dikhao ki asli problem kya hai */
